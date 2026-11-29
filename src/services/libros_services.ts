@@ -12,7 +12,7 @@ const verificarAutor = async (autorId: number) => {
 
 export const actualizarStock = async (id: unknown, stock: unknown) => {
     const libroId = validarId(id);
-    const stockNum = parsear(esquemaStockObligatorio, stock);
+    const stockNum = parsear(esquemaStockObligatorio, stock, 'stock');
 
     const actualizado = await repo.actualizarStock(libroId, { stock: stockNum });
     if (!actualizado) throw new AppError(404, 'Libro no encontrado');

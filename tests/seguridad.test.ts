@@ -71,4 +71,12 @@ describe('CORS', () => {
         const res = await api.get(RUTA).set('Origin', 'http://malicioso.com');
         assert.equal(res.headers['access-control-allow-origin'], undefined);
     });
+
+    it('expone Retry-After y X-Request-Id al JavaScript del navegador', async () => {
+        assert.ok(permitido, 'define CORS_ORIGINS en .env.test');
+        const res = await api.get(RUTA).set('Origin', permitido);
+        const expuestas = String(res.headers['access-control-expose-headers']).toLowerCase();
+        assert.ok(expuestas.includes('retry-after'));
+        assert.ok(expuestas.includes('x-request-id'));
+    });
 });

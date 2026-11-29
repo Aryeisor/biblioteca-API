@@ -62,7 +62,12 @@ const errorHandler: ErrorRequestHandler = (errOriginal: unknown, req, res, _next
     }
 
     if (err instanceof AppError) {
-        res.status(err.status).json({ code: err.code, message: err.message });
+        res.status(err.status).json({
+            code: err.code,
+            message: err.message,
+            // solo en errores de validación; undefined no se serializa
+            errores: err.errores,
+        });
         return;
     }
 

@@ -2,12 +2,27 @@ import { z } from 'zod';
 import { AppError } from '../utils/AppError.js';
 
 // Un esquema describe la forma que debe tener un dato. parsear() lo aplica y traduce el fallo
-// al formato que ya usa la API: AppError 400 con un mensaje legible (el del primer problema).
+// al formato que ya usa la API: AppError 400 con `message` (el del primer problema, por compatibilidad)
+// y `errores` con TODOS los problemas por campo, para que el frontend los muestre junto a cada input.
 // Devuelve z.output<S>: el tipo YA validado y transformado (trim, coerción, valores por defecto...).
-export const parsear = <S extends z.ZodType>(esquema: S, entrada: unknown): z.output<S> => {
+// `campo` nombra el error cuando Zod no da ruta: un valor suelto, o un body que no es un objeto.
+export const parsear = <S extends z.ZodType>(
+    esquema: S,
+    entrada: unknown,
+    campo = 'body',
+): z.output<S> => {
     const resultado = esquema.safeParse(entrada);
     if (!resultado.success) {
-        throw new AppError(400, resultado.error.issues[0]?.message ?? 'Datos inválidos');
+        const errores = resultado.error.issues.map((i) => ({
+            campo: i.path.join('.') || campo,
+            mensaje: i.message,
+        }));
+        throw new AppError(
+            400,
+            errores[0]?.mensaje ?? 'Datos inválidos',
+            'VALIDACION_FALLIDA',
+            errores,
+        );
     }
     return resultado.data;
 };
@@ -23,7 +38,8 @@ export const esquemaId = (nombre = 'ID') =>
 export const esquemaCursor = z.object({ id: esquemaId('id') });
 
 // Misma firma que tenía en utils/validators.ts, pero con Zod por dentro.
-export const validarId = (id: unknown, nombre = 'ID'): number => parsear(esquemaId(nombre), id);
+export const validarId = (id: unknown, nombre = 'ID'): number =>
+    parsear(esquemaId(nombre), id, nombre === 'ID' ? 'id' : nombre);
 
 // Entero dentro de un rango; si no viene (undefined) usa el valor por defecto.
 export const esquemaEntero = (nombre: string, min: number, max: number, porDefecto: number) => {
