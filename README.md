@@ -6,19 +6,19 @@ API REST para gestionar una biblioteca: autores, libros, usuarios y préstamos. 
 
 Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
 
-| Área          | Qué se usa                                                                          |
-| ------------- | ----------------------------------------------------------------------------------- |
-| Lenguaje      | TypeScript estricto: `tsx` en desarrollo y pruebas, `tsc` para compilar a `dist/`   |
-| Validación    | `zod`: los esquemas de `src/schemas/` validan la entrada y de ellos salen los tipos |
-| Base de datos | `pg` (pool y transacciones), SQL a mano en `src/repositories/` (autores: Drizzle)   |
-| Autenticación | `jsonwebtoken` (HS256) · `bcryptjs` · RBAC propio (`authorize`)                     |
-| Seguridad     | `helmet` · `cors` con lista de orígenes · rate limiting propio (Redis o memoria)    |
-| Configuración | `dotenv` + validación propia de variables en `src/config/env.ts`                    |
-| Logs          | `pino` + `pino-http` (`pino-pretty` en desarrollo)                                  |
-| Pruebas       | `node:test` + `node:assert/strict` + `supertest`                                    |
-| Calidad       | ESLint 10 (`typescript-eslint`) + Prettier + `tsc --noEmit`                         |
-| CI            | GitHub Actions: lint, formato, tipos, build, imagen Docker y pruebas                |
-| Contenedores  | Docker + Docker Compose (API + PostgreSQL 17 + Redis 7)                             |
+| Área          | Qué se usa                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------ |
+| Lenguaje      | TypeScript estricto: `tsx` en desarrollo y pruebas, `tsc` para compilar a `dist/`          |
+| Validación    | `zod`: los esquemas de `src/schemas/` validan la entrada y de ellos salen los tipos        |
+| Base de datos | `pg` (pool y transacciones), SQL a mano en `src/repositories/` (autores y libros: Drizzle) |
+| Autenticación | `jsonwebtoken` (HS256) · `bcryptjs` · RBAC propio (`authorize`)                            |
+| Seguridad     | `helmet` · `cors` con lista de orígenes · rate limiting propio (Redis o memoria)           |
+| Configuración | `dotenv` + validación propia de variables en `src/config/env.ts`                           |
+| Logs          | `pino` + `pino-http` (`pino-pretty` en desarrollo)                                         |
+| Pruebas       | `node:test` + `node:assert/strict` + `supertest`                                           |
+| Calidad       | ESLint 10 (`typescript-eslint`) + Prettier + `tsc --noEmit`                                |
+| CI            | GitHub Actions: lint, formato, tipos, build, imagen Docker y pruebas                       |
+| Contenedores  | Docker + Docker Compose (API + PostgreSQL 17 + Redis 7)                                    |
 
 ## Requisitos
 
@@ -638,7 +638,7 @@ src/
   server.ts           # punto de entrada: conecta a la BD, levanta el servidor y maneja el apagado ordenado
   app.ts              # configuración de Express y rutas
   orm/
-    esquema.ts        # tabla autores descrita en TypeScript, solo para tipos (experimento con Drizzle)
+    esquema.ts        # tablas autores y libros descritas en TypeScript, solo para tipos (Drizzle)
     cliente.ts        # drizzle() sobre el Pool existente
   config/
     env.ts            # carga y valida las variables de entorno (se detiene si faltan o son inválidas)
@@ -659,7 +659,7 @@ src/
     comunes.ts        # parsear(), validarId, paginación y texto obligatorio
     auditoria.ts, autores.ts, libros.ts, prestamos.ts, usuarios.ts
   repositories/       # consultas SQL tipadas
-    auditoria_repositories.ts, autores_repositories.ts (con Drizzle), libros_repositories.ts, prestamos_repositories.ts, refresh_tokens_repositories.ts, usuarios_repositories.ts
+    auditoria_repositories.ts, autores_repositories.ts (Drizzle), libros_repositories.ts (Drizzle y SQL), prestamos_repositories.ts, refresh_tokens_repositories.ts, usuarios_repositories.ts
   middlewares/        # token JWT, roles, rate limiting y manejo de errores
     auth.ts, authorize.ts, rateLimit.ts, errorHandler.ts
   types/
@@ -706,7 +706,7 @@ Resumen de todo lo que ya tiene el proyecto, con el enlace a su explicación:
 | Integridad de datos  | Transacciones con `SELECT ... FOR UPDATE` al prestar y devolver, `CHECK` de stock, índice único parcial de préstamo activo, email único sin distinguir mayúsculas, `password` obligatoria y `updated_at` mantenido por trigger |
 | Rendimiento          | Índices en las llaves foráneas e índice compuesto `(usuario_id, id)` para la paginación por cursor                                                                                                                             |
 | Migraciones          | Esquema construido solo con migraciones versionadas; el ejecutor guarda la huella de cada archivo, usa un bloqueo y aplica cada una en su transacción ([ver](#base-de-datos))                                                  |
-| Acceso a datos       | SQL parametrizado a mano en los repositorios; Drizzle en el de autores como experimento ([ver](docs/evaluacion-orm.md))                                                                                                        |
+| Acceso a datos       | SQL parametrizado a mano en los repositorios; Drizzle en las consultas simples de autores y libros ([ver](docs/evaluacion-orm.md))                                                                                             |
 | Pruebas              | `node:test` + Supertest contra una base aparte, incluida una prueba de concurrencia ([ver](#pruebas))                                                                                                                          |
 | TypeScript           | Modo estricto, entidades y roles tipados, `req.user` tipado, `tsc` en el build y en CI                                                                                                                                         |
 | Validación           | Esquemas de Zod en `src/schemas/`; los tipos de entrada se infieren del esquema                                                                                                                                                |
@@ -747,11 +747,11 @@ Qué se aplicó en cada fase del proyecto y dónde verlo en este README.
 - **Rate limiting en Redis:** los contadores se comparten entre instancias; si Redis falla, la petición pasa y queda en el log. Redis está en Docker Compose y en el CI ([ver](#rate-limiting))
 - **Sesiones:** access token corto más refresh token con rotación, detección de reuso y cookie `httpOnly`; el rol se vuelve a leer en cada renovación ([ver](#sesiones-access-token-y-refresh-token))
 - **Auditoría:** tabla `audit_log` de solo escritura, con las acciones críticas escritas en la misma transacción que el cambio y `GET /auditoria` solo para admin ([ver](#auditoría--auditoria))
-- **Evaluación de un ORM:** experimento con Drizzle en el repositorio de autores, sobre el `Pool` de `pg` existente. Decisión: adoptarlo en los repositorios de consultas simples y dejar en SQL a mano los de préstamos, usuarios, sesiones y auditoría, que usan CTE con bloqueo, window functions o transacciones explícitas ([ver](docs/evaluacion-orm.md))
+- **Evaluación de un ORM:** experimento con Drizzle en el repositorio de autores, sobre el `Pool` de `pg` existente. Decisión: adoptarlo en las consultas simples y dejar en SQL a mano las de préstamos, usuarios, sesiones y auditoría, que usan CTE con bloqueo, window functions o transacciones explícitas ([ver](docs/evaluacion-orm.md))
+- **Drizzle en libros:** `buscarPorId`, `crear`, `actualizar`, `eliminar` y `actualizarStock` usan Drizzle; `listar` (`COUNT(*) OVER()`) y los bloqueos de stock con `FOR UPDATE` siguen en SQL. Pruebas nuevas de PUT y DELETE
 
 ## Próximos pasos
 
-- [ ] Migrar a Drizzle las consultas simples del repositorio de libros; `listar` (usa `COUNT(*) OVER()`) y los bloqueos de stock con `FOR UPDATE` se dejan en SQL hasta evaluarlos
 - [ ] Que `Autor` y `Libro` pasen a ser los tipos inferidos del esquema, para tener una sola definición
 - [ ] Despliegue continuo: hoy el CI valida el código pero no lo publica
 - [ ] Frontend con React y Next.js que consuma la API (access token en memoria y refresh token en la cookie)

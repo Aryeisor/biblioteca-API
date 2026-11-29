@@ -71,4 +71,21 @@ No migrar todo. El beneficio (tipos inferidos y consultas comprobadas) es real e
 menos riesgo. El coste (doble definición del esquema, errores envueltos, SQL crudo donde más importa) se concentra
 justo en las consultas que más importan. Una opción intermedia: dejar el SQL a mano y generar los tipos desde la base
 (`drizzle-kit pull` o un generador de tipos) para eliminar el `Autor` escrito a mano sin cambiar las consultas.
-La decisión final es tuya tras correr el experimento.
+
+## Decisión tomada
+
+El estudiante verificó el experimento y decidió adoptar Drizzle, con este alcance:
+
+- **Con Drizzle:** repositorios cuyas consultas son CRUD plano. Hecho en `autores` (PR 6) y en las funciones simples
+  de `libros` (PR 7: `buscarPorId`, `crear`, `actualizar`, `eliminar`, `actualizarStock`).
+- **En SQL a mano:** `prestamos`, `usuarios`, sesiones y `auditoria`, porque usan CTE con bloqueo, window functions o
+  transacciones explícitas. Pasarlas a SQL crudo dentro de Drizzle haría perder justo la seguridad de tipos que se
+  buscaba.
+- **Excepciones dentro de `libros`:** `listar` (`COUNT(*) OVER()`) y `bloquearPorId` / `cambiarStock` (`FOR UPDATE` sobre
+  el `PoolClient` de la transacción de préstamos) siguen en SQL.
+
+## Pendiente
+
+- Que `Autor` y `Libro` sean los tipos inferidos del esquema (hoy siguen escritos a mano en `src/types/dominio.ts` y el
+  tipo de retorno de cada función comprueba que coinciden).
+- Detectar en CI que `esquema.ts` y las migraciones dejaron de coincidir (por ejemplo con `drizzle-kit pull`; no probado).
