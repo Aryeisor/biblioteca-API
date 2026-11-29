@@ -210,11 +210,12 @@ Los tests cubren:
 - **Autores**: validación del body.
 - **Libros**: rutas públicas y protegidas, autor inexistente, stock negativo, ISBN repetido, JSON mal formado (400), `PATCH /libros/:id/stock`, filtro por título y paginación (páginas distintas, total con filtro, límite inválido y página fuera de rango).
 - **Usuarios**: todas las rutas requieren token, nunca se devuelve el password, y `PUT`/`DELETE` sobre otro usuario responden 403; paginación por offset (páginas distintas, página fuera de rango con el total real y parámetros inválidos).
+- **Contrato para el frontend**: `GET /auth/me` (401 sin token; devuelve el usuario con `rol` y sin password), las respuestas de usuarios incluyen `rol`, y los errores `VALIDACION_FALLIDA` traen `errores` con `campo` nunca vacío.
 - **Préstamos**: el usuario se toma del token, el stock baja al prestar y sube al devolver, sin stock responde 409, un préstamo solo se puede devolver una vez (409 y el stock no vuelve a subir) y solo por su dueño (403); paginación con cursor (recorrer todas las páginas sin repetidos ni faltantes, combinada con `activos=true` y con el filtro del lector, cursor inválido).
 - **Concurrencia**: con un libro de stock 1, dos préstamos simultáneos de usuarios distintos no pueden ocurrir a la vez: uno responde 201, el otro 409 y el stock queda en 0.
 - **Roles (RBAC)**: cada endpoint rechaza con 403 `PERMISO_DENEGADO` a los roles que no le corresponden; un lector no puede devolver préstamos ni listar usuarios; un admin no puede quitarse el rol ni borrarse a sí mismo; el `rol` enviado en `POST /auth/registrar` se ignora.
 - **Health checks**: `/health` responde siempre y `/health/ready` responde 503 cuando la base no está disponible.
-- **Seguridad**: headers de helmet, ausencia de `X-Powered-By`, CORS según `CORS_ORIGINS` y `X-Request-Id` (se reutiliza el del cliente solo si es válido).
+- **Seguridad**: headers de helmet, ausencia de `X-Powered-By`, CORS según `CORS_ORIGINS` (y headers expuestos al navegador) y `X-Request-Id` (se reutiliza el del cliente solo si es válido).
 - **Peticiones sin body**: responden 400 en vez de 500.
 
 ## Autenticación
@@ -230,8 +231,9 @@ La API usa JWT. Las contraseñas se guardan como hash con bcrypt y nunca se devu
 | POST   | `/auth/refresh`     | Renueva la sesión (cookie)        | — (usa la cookie `refresh_token`)                                                    |
 | POST   | `/auth/logout`      | Cierra la sesión de este equipo   | — (usa la cookie `refresh_token`)                                                    |
 | POST   | `/auth/logout-todo` | Cierra todas tus sesiones         | — (requiere `Authorization: Bearer <token>`)                                         |
+| GET    | `/auth/me`          | Devuelve tu usuario (con `rol`)   | — (requiere `Authorization: Bearer <token>`)                                         |
 
-- `POST /auth/registrar` responde `201` con el usuario creado, sin password (`id`, `nombre`, `email`, `created_at`). Reglas: `nombre` y `email` igual que en usuarios; `password` obligatorio, mínimo 8 caracteres y máximo 72 **bytes** (límite de bcrypt: una "ñ" ocupa 2 bytes y un emoji 4, así que con emojis el tope real son menos caracteres); email único (si se repite responde 409).
+- `POST /auth/registrar` responde `201` con el usuario creado, sin password (`id`, `nombre`, `email`, `rol`, `created_at`). Reglas: `nombre` y `email` igual que en usuarios; `password` obligatorio, mínimo 8 caracteres y máximo 72 **bytes** (límite de bcrypt: una "ñ" ocupa 2 bytes y un emoji 4, así que con emojis el tope real son menos caracteres); email único (si se repite responde 409).
 - `POST /auth/login` responde `200` con `{ "token": "..." }` (el access token) y además guarda el refresh token en una cookie `httpOnly` (ver [Sesiones](#sesiones-access-token-y-refresh-token)). Si falta el email o la contraseña responde 400. Si el email no existe o la contraseña no coincide responde `401` con `{ "message": "Credenciales invalidas" }`: es el mismo mensaje en ambos casos a propósito, para no revelar qué emails están registrados. Por la misma razón, ambos casos **tardan lo mismo**: si el email no existe, se ejecuta igual un `bcrypt.compare` contra un hash ficticio (calculado una sola vez al cargar el módulo, con el mismo costo que los hashes reales). Sin esto, la respuesta rápida delataría qué emails no existen.
 
 ### Rate limiting
@@ -258,7 +260,7 @@ Las claves se guardan como `rl:<code>:<huella SHA-256>`: la huella acota el tama
 ### CORS y headers de seguridad (`CORS_ORIGINS`)
 
 - **helmet** agrega headers de seguridad a cada respuesta (por ejemplo `X-Content-Type-Options: nosniff`) y quita `X-Powered-By`, que delataba que la API usa Express.
-- **cors** solo agrega `Access-Control-Allow-Origin` cuando el `Origin` de la petición está en `CORS_ORIGINS`. Con otro origen no responde error: no pone el header y es el **navegador** el que bloquea la respuesta. Por eso CORS no protege contra curl ni Postman; solo controla qué páginas web pueden leer la API desde el navegador.
+- **cors** expone `Retry-After` y `X-Request-Id` al JavaScript del navegador (`Access-Control-Expose-Headers`); sin eso el frontend no podría leerlos de un 429 ni de un error. Además solo agrega `Access-Control-Allow-Origin` cuando el `Origin` de la petición está en `CORS_ORIGINS`. Con otro origen no responde error: no pone el header y es el **navegador** el que bloquea la respuesta. Por eso CORS no protege contra curl ni Postman; solo controla qué páginas web pueden leer la API desde el navegador.
 - Va antes de las rutas y de la autenticación: el preflight `OPTIONS` del navegador no trae el token, así que si llegara al middleware de auth recibiría 401 y el navegador cancelaría la petición real.
 
 ### Logs (`LOG_LEVEL` y `X-Request-Id`)
@@ -446,11 +448,15 @@ La respuesta es un objeto con los datos de la página y la información para nav
 | ------ | ------------------- | ---------------------------------------------------- | ------------------------------------------------------ |
 | GET    | `/usuarios`         | Lista los usuarios paginados (`?pagina=2&limite=10`) | —                                                      |
 | GET    | `/usuarios/:id`     | Obtiene un usuario                                   | —                                                      |
-| PUT    | `/usuarios/:id`     | Actualiza tu propio usuario                          | `{ "nombre": "Ana Pérez", "email": "ana@correo.com" }` |
-| DELETE | `/usuarios/:id`     | Elimina tu propio usuario                            | —                                                      |
+| PUT    | `/usuarios/:id`     | Actualiza un usuario (el propio; admin: cualquiera)  | `{ "nombre": "Ana Pérez", "email": "ana@correo.com" }` |
+| DELETE | `/usuarios/:id`     | Elimina un usuario (ver reglas abajo)                | —                                                      |
 | PATCH  | `/usuarios/:id/rol` | Cambia el rol de un usuario (solo admin)             | `{ "rol": "bibliotecario" }`                           |
 
 El alta de usuarios se hace con `POST /auth/registrar`. Todas las rutas requieren token; para un lector, `GET /usuarios/:id`, `PUT` y `DELETE` sobre otro usuario responden 403. `GET /usuarios` es solo para bibliotecario y admin. `PATCH /usuarios/:id/rol` es solo de admin: el `rol` debe ser `lector`, `bibliotecario` o `admin` (si no, 400) y un admin no puede quitarse el rol a sí mismo ni borrarse (400). Ver [rutas protegidas y roles](#rutas-protegidas-y-roles-rbac).
+
+`PUT` y `DELETE` solo permiten actuar sobre el propio usuario, salvo al admin: puede actualizar a cualquiera y borrar a cualquiera menos a sí mismo.
+
+`GET /usuarios`, `GET /usuarios/:id`, `PUT /usuarios/:id` y `PATCH /usuarios/:id/rol` devuelven cada usuario con `id`, `nombre`, `email`, `rol` y `created_at` (nunca el password).
 
 Reglas: `nombre` obligatorio (máx. 100 caracteres); `email` obligatorio, con formato válido, único (máx. 150) y se guarda en minúsculas.
 
@@ -577,6 +583,23 @@ Todos los errores responden con `{ "message": "..." }`, y algunos incluyen adem�
 | 500    | Error interno del servidor; incluye `requestId` para buscarlo en los [logs](#logs-log_level-y-x-request-id)                                              |
 | 503    | `/health/ready`: la API se está apagando o la base no responde (ver [health checks](#health-checks--health))                                             |
 
+**Errores de validación.** Cuando los datos no cumplen las reglas, la respuesta trae en `errores` los problemas detectados con su campo, para que el frontend los muestre junto a cada input. `message` conserva el primer mensaje, así que quien solo lea `message` sigue funcionando.
+
+- `campo` nunca llega vacío: es el nombre del dato del body, la query o la URL (`nombre`, `stock`, `libroId`, `limite`...). Un `:id` de la URL se reporta como `id`, y `body` significa que el cuerpo no llegó o no es un objeto JSON.
+- Un mismo campo puede aparecer más de una vez.
+- Cuando los datos se validan por separado (por ejemplo, el `:id` y el body, o `libroId` y `usuarioId`), solo se informa el primero que falla.
+
+```json
+{
+  "code": "VALIDACION_FALLIDA",
+  "message": "El nombre es obligatorio",
+  "errores": [
+    { "campo": "nombre", "mensaje": "El nombre es obligatorio" },
+    { "campo": "email", "mensaje": "El formato del email no es válido" }
+  ]
+}
+```
+
 Valores de `code`:
 
 | `code`                  | Estado | Cuándo                                                                                    |
@@ -588,6 +611,7 @@ Valores de `code`:
 | `TOKEN_EXPIRADO`        | 401    | El token venció                                                                           |
 | `TOKEN_INVALIDO`        | 401    | El token es inválido                                                                      |
 | `JSON_INVALIDO`         | 400    | El cuerpo de la petición no es un JSON válido                                             |
+| `VALIDACION_FALLIDA`    | 400    | Datos incorrectos; trae `errores: [{ campo, mensaje }]` (ver abajo)                       |
 | `CURSOR_INVALIDO`       | 400    | El `cursor` de `GET /prestamos` no es válido (no salió de una respuesta de la API)        |
 | `PETICION_INVALIDA`     | 4xx    | Otros errores de la petición detectados por Express (ej. cuerpo demasiado grande)         |
 | `PERMISO_DENEGADO`      | 403    | El rol del token no puede usar ese endpoint (ver [roles](#rutas-protegidas-y-roles-rbac)) |
