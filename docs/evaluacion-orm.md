@@ -9,13 +9,13 @@ y tests de HTTP no cambian.
 
 ## Por qué Drizzle y no Prisma 7
 
-| Criterio                      | Drizzle (sobre `Pool` de `pg`)                     | Prisma 7                                                            |
-| ----------------------------- | -------------------------------------------------- | ------------------------------------------------------------------- |
-| Reutiliza el `Pool` existente | Sí: `drizzle({ client: pool })`                    | No directamente: cliente propio con `@prisma/adapter-pg`            |
-| Paso de generación            | Ninguno: los tipos salen del código TypeScript     | `prisma generate` (cliente generado en `generated/prisma`)          |
-| Migraciones                   | Opcionales (`drizzle-kit`); el runner propio sigue | Motor propio: choca con el runner de checksums y advisory lock      |
-| Defaults de conexión          | Los de `pg`, que ya configuras                     | Con el adaptador cambian (p. ej. `pg` no tiene timeout por defecto) |
-| Versión estable               | 0.x estable; 1.0 aún en release candidate          | 7.x estable                                                         |
+| Criterio                       | Drizzle (sobre `Pool` de `pg`)                    | Prisma 7                                                         |
+| ------------------------------ | ------------------------------------------------- | ---------------------------------------------------------------- |
+| Reutiliza el `Pool` existente  | Sí: `drizzle({ client: pool })`                   | No directamente: cliente propio con `@prisma/adapter-pg`         |
+| Paso de generación             | Ninguno: los tipos salen del código TypeScript    | `prisma generate` (cliente generado en `generated/prisma`)       |
+| Migraciones                    | Opcionales (`drizzle-kit`); el runner propio sigue | Motor propio: choca con el runner de checksums y advisory lock   |
+| Defaults de conexión           | Los de `pg`, que ya configuras                    | Con el adaptador cambian (p. ej. `pg` no tiene timeout por defecto) |
+| Versión estable                | 0.x estable; 1.0 aún en release candidate         | 7.x estable                                                      |
 
 Prisma obligaría a mover o duplicar el sistema de migraciones. Drizzle encaja con lo que ya hay, y por eso es la
 opción menos invasiva para evaluar.
@@ -39,7 +39,8 @@ opción menos invasiva para evaluar.
    problema que ya existe con `Autor`, solo que movido de sitio. Mitigación posible: `drizzle-kit pull` en CI para
    comparar (no incluido en este PR; no se ha probado aquí).
 3. **Los errores llegan envueltos.** `errorHandler` decide el 409 leyendo `err.code` (23503, 23505). Las versiones
-   recientes de Drizzle envuelven el error de `pg` y dejan el original en `err.cause`. Sin ajuste, borrar un autor con
+   recientes de Drizzle envuelven el error de `pg` y dejan el original en `err.cause` (esto lo sé por
+   su documentación y no lo comprobé aquí: el test del 409 lo confirma o lo desmiente). Sin ajuste, borrar un autor con
    libros habría dado 500 en vez de 409. Se añadió `errorDePg()` y un test que lo cubre. Esto es un coste real: cada
    capa nueva puede cambiar la forma de los errores.
 4. **Las columnas internas se omiten a propósito.** `updated_at` no está en `esquema.ts`, así que `select()` no lo
