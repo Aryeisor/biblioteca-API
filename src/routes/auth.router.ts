@@ -41,5 +41,6 @@ router.post('/registrar', limiteRegistroPorIp, ctrl.registrar);
 router.post('/refresh', limiteRefreshPorIp, ctrl.refrescar);
 router.post('/logout', ctrl.logout);
 router.post('/logout-todo', auth, ctrl.logoutTodo);
+router.get('/me', auth, ctrl.me);
 
 export default router;

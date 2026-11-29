@@ -15,7 +15,7 @@ export const listar = async (
     offset = 0,
 ): Promise<FilaConTotal<Usuario>[]> => {
     const { rows } = await pool.query<FilaConTotal<Usuario>>(
-        `SELECT id, nombre, email, created_at, COUNT(*) OVER() AS total
+        `SELECT id, nombre, email, rol, created_at, COUNT(*) OVER() AS total
      FROM usuarios ORDER BY id LIMIT $1 OFFSET $2`,
         [limite, offset],
     );
@@ -24,7 +24,7 @@ export const listar = async (
 
 export const buscarPorId = async (id: number): Promise<Usuario | undefined> => {
     const { rows } = await pool.query<Usuario>(
-        'SELECT id, nombre, email, created_at FROM usuarios WHERE id = $1',
+        'SELECT id, nombre, email, rol, created_at FROM usuarios WHERE id = $1',
         [id],
     );
     return rows[0];
@@ -36,7 +36,7 @@ export const crearConPassword = async (
     passwordHash: string,
 ): Promise<Usuario> => {
     const { rows } = await pool.query<Usuario>(
-        'INSERT INTO usuarios (nombre, email, password) VALUES ($1, $2, $3) RETURNING id, nombre, email, created_at ',
+        'INSERT INTO usuarios (nombre, email, password) VALUES ($1, $2, $3) RETURNING id, nombre, email, rol, created_at',
         [nombre, email, passwordHash],
     );
     return primeraFila(rows, 'INSERT usuarios');
@@ -59,7 +59,7 @@ export const actualizar = async (
     email: string,
 ): Promise<Usuario | undefined> => {
     const { rows } = await pool.query<Usuario>(
-        'UPDATE usuarios SET nombre =  $1, email = $2 WHERE id = $3 RETURNING id, nombre, email, created_at',
+        'UPDATE usuarios SET nombre =  $1, email = $2 WHERE id = $3 RETURNING id, nombre, email, rol, created_at',
         [nombre, email, id],
     );
     return rows[0];

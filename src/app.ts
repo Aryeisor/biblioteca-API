@@ -48,7 +48,15 @@ app.use(
 app.use(helmet());
 // credentials: el navegador solo envía la cookie del refresh token si la API lo permite explícitamente.
 // Con credentials no vale '*': por eso CORS_ORIGINS es una lista cerrada de orígenes.
-app.use(cors({ origin: config.corsOrigins, credentials: true }));
+// exposedHeaders: sin esto el navegador oculta estas cabeceras al JavaScript del frontend
+// (Retry-After para mostrar "reintenta en N s" en un 429; X-Request-Id para reportar errores).
+app.use(
+    cors({
+        origin: config.corsOrigins,
+        credentials: true,
+        exposedHeaders: ['Retry-After', 'X-Request-Id'],
+    }),
+);
 app.use(express.json({ limit: '100kb' }));
 
 app.use('/autores', autoresRoutes);

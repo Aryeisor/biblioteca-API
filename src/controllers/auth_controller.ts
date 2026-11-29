@@ -2,6 +2,7 @@ import type { CookieOptions, Request, Response } from 'express';
 import { config } from '../config/env.js';
 import * as service from '../services/auth_services.js';
 import * as sesiones from '../services/sesiones_services.js';
+import * as usuarios from '../services/usuarios_services.js';
 import { usuarioActual } from '../middlewares/auth.js';
 import { AppError } from '../utils/AppError.js';
 import { leerCookie } from '../utils/cookies.js';
@@ -65,4 +66,11 @@ export const logoutTodo = async (req: Request, res: Response): Promise<void> => 
     await sesiones.cerrarTodasLasSesiones(usuarioActual(req).id, contextoDe(req));
     res.clearCookie(COOKIE_REFRESH, opcionesCookie(req));
     res.status(204).end();
+};
+
+// Quién soy: el frontend lo llama al arrancar (tras el refresh) para saber nombre y rol sin decodificar el JWT.
+// Lee de la base, no del token: un cambio de rol o de nombre se ve de inmediato.
+export const me = async (req: Request, res: Response): Promise<void> => {
+    const user = usuarioActual(req);
+    res.json(await usuarios.obtener(user.id, user));
 };

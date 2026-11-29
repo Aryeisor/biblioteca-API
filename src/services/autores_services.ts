@@ -13,10 +13,13 @@ export const obtener = async (id: unknown) => {
     return autor;
 };
 
-export const crear = (nombre: unknown) => repo.crear(parsear(esquemaNombreAutor, nombre));
+export const crear = (nombre: unknown) => repo.crear(parsear(esquemaNombreAutor, nombre, 'nombre'));
 
 export const actualizar = async (id: unknown, nombre: unknown) => {
-    const autor = await repo.actualizar(validarId(id), parsear(esquemaNombreAutor, nombre));
+    const autor = await repo.actualizar(
+        validarId(id),
+        parsear(esquemaNombreAutor, nombre, 'nombre'),
+    );
     if (!autor) throw new AppError(404, 'Autor no encontrado');
     return autor;
 };

@@ -202,3 +202,73 @@ describe('Usuarios', () => {
         assert.equal(res.status, 404);
     });
 });
+
+describe('Contrato para el frontend', () => {
+    it('GET /auth/me sin token da 401', async () => {
+        const res = await api.get('/auth/me');
+        assert.equal(res.status, 401);
+    });
+
+    it('GET /auth/me devuelve el usuario con su rol, sin password', async () => {
+        const res = await api.get('/auth/me').set(bearer(biblio));
+        assert.equal(res.status, 200);
+        assert.equal(res.body.id, biblio.id);
+        assert.equal(res.body.email, 'biblio@correo.com');
+        assert.equal(res.body.rol, 'bibliotecario');
+        assert.equal('password' in res.body, false);
+    });
+
+    it('GET /auth/me refleja el rol actual de la base, no el del token', async () => {
+        const res = await api.get('/auth/me').set(bearer(admin));
+        assert.equal(res.body.rol, 'admin');
+    });
+
+    it('las respuestas de usuarios incluyen el rol', async () => {
+        // usuario propio: tests anteriores le cambian el rol a ana
+        const carla = await crearUsuarioConToken('Carla', 'carla@correo.com');
+        const uno = await api.get(`/usuarios/${carla.id}`).set(bearer(carla));
+        assert.equal(uno.body.rol, 'lector');
+        const lista = await api.get('/usuarios').set(bearer(biblio));
+        assert.ok(lista.body.data.every((u: { rol?: string }) => typeof u.rol === 'string'));
+        const editado = await api
+            .put(`/usuarios/${carla.id}`)
+            .set(bearer(carla))
+            .send({ nombre: 'Carla', email: 'carla@correo.com' });
+        assert.equal(editado.body.rol, 'lector');
+    });
+
+    it('un body inválido da 400 VALIDACION_FALLIDA con los errores por campo', async () => {
+        const res = await api
+            .put(`/usuarios/${ana.id}`)
+            .set(bearer(ana))
+            .send({ nombre: '', email: 'no-es-email' });
+        assert.equal(res.status, 400);
+        assert.equal(res.body.code, 'VALIDACION_FALLIDA');
+        assert.ok(Array.isArray(res.body.errores) && res.body.errores.length >= 1);
+        for (const e of res.body.errores)
+            assert.ok(typeof e.campo === 'string' && typeof e.mensaje === 'string');
+        // message conserva el primer mensaje: los clientes que solo leen message siguen funcionando
+        assert.equal(res.body.message, res.body.errores[0].mensaje);
+    });
+
+    it('errores[].campo nunca llega vacío, tampoco al validar un valor suelto', async () => {
+        const casos = [
+            ['id', () => api.get('/autores/abc')],
+            ['nombre', () => api.post('/autores').set(bearer(admin)).send({ nombre: '' })],
+            ['stock', () => api.patch('/libros/1/stock').set(bearer(admin)).send({})],
+            ['libroId', () => api.post('/prestamos').set(bearer(admin)).send({})],
+            [
+                'usuarioId',
+                () =>
+                    api.post('/prestamos').set(bearer(admin)).send({ libroId: 1, usuarioId: 'x' }),
+            ],
+            ['limite', () => api.get('/prestamos?limite=0').set(bearer(admin))],
+            ['body', () => api.post('/auth/registrar').send([])],
+        ] as const;
+        for (const [campo, pedir] of casos) {
+            const res = await pedir();
+            assert.equal(res.status, 400, campo);
+            assert.equal(res.body.errores[0].campo, campo);
+        }
+    });
+});

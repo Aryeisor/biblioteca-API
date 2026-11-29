@@ -47,7 +47,7 @@ export const listar = async (
     { activos, cursor, limite }: FiltroPrestamos = {},
     user: UsuarioAutenticado,
 ) => {
-    const limiteNum = parsear(esquemaLimitePrestamos, limite);
+    const limiteNum = parsear(esquemaLimitePrestamos, limite, 'limite');
     const cursorId = decodificarCursor(cursor);
 
     const filas = await repo.listar(
