@@ -68,3 +68,21 @@ export const esquemaFiltroUsuarios = z.object(
 );
 
 export type FiltroUsuarios = z.output<typeof esquemaFiltroUsuarios>;
+
+// POST /auth/cambiar-password. La contraseña nueva cumple las mismas reglas que al registrarse. La actual
+// solo debe venir: si es correcta lo decide el servicio comparando con el hash (no se revelan reglas).
+const ACTUAL_OBLIGATORIA = 'La contraseña actual es obligatoria';
+export const esquemaCambiarPassword = z
+    .object(
+        {
+            passwordActual: z
+                .string(ACTUAL_OBLIGATORIA)
+                .refine((p) => p.trim() !== '', ACTUAL_OBLIGATORIA),
+            passwordNueva: esquemaPassword,
+        },
+        ERROR_CUERPO,
+    )
+    .refine((d) => d.passwordNueva !== d.passwordActual, {
+        message: 'La contraseña nueva debe ser distinta de la actual',
+        path: ['passwordNueva'],
+    });

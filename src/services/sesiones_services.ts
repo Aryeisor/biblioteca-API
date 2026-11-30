@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import type { PoolClient } from 'pg';
 import { config } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import * as repo from '../repositories/refresh_tokens_repositories.js';
@@ -130,6 +131,35 @@ export const cerrarSesion = async (
             contexto,
         });
     });
+};
+
+// Para el cambio de contraseña (dentro de SU transacción): cierra todas las sesiones del usuario menos la
+// de este dispositivo, la que identifica el refresh token que llegó en la cookie. Si no hay cookie, es
+// inválida, es de otro usuario o ya se usó fuera del plazo de gracia (otro pudo quedarse con su sucesor),
+// no hay sesión que conservar y se cierran todas.
+export const cerrarOtrasSesiones = async (
+    client: PoolClient,
+    usuarioId: number,
+    tokenPlano: string | undefined,
+): Promise<{ cerradas: number; conservada: boolean }> => {
+    let familiaActual: string | null = null;
+    if (tokenPlano && FORMATO_TOKEN.test(tokenPlano)) {
+        const fila = await repo.buscarPorHashBloqueando(
+            client,
+            huella(tokenPlano),
+            SEGUNDOS_DE_GRACIA,
+        );
+        if (
+            fila &&
+            fila.usuario_id === usuarioId &&
+            !fila.revocado &&
+            !fila.vencido &&
+            (!fila.usado || fila.en_gracia)
+        )
+            familiaActual = fila.familia_id;
+    }
+    const cerradas = await repo.revocarOtrasFamilias(client, usuarioId, familiaActual);
+    return { cerradas, conservada: familiaActual !== null };
 };
 
 // Cierra todas las sesiones del usuario (todos sus dispositivos)

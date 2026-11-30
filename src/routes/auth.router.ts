@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import auth from '../middlewares/auth.js';
+import auth, { usuarioActual } from '../middlewares/auth.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
 import * as ctrl from '../controllers/auth_controller.js';
 
@@ -36,11 +36,20 @@ const limiteRefreshPorIp = rateLimit({
     code: 'DEMASIADOS_REFRESCOS',
 });
 
+// Por usuario y no por IP: con un access token robado nadie puede adivinar la contraseña actual a fuerza bruta
+const limiteCambioPassword = rateLimit({
+    ventanaMs: 15 * 60 * 1000,
+    max: 5,
+    clave: (req) => `usuario:${usuarioActual(req).id}`,
+    code: 'DEMASIADOS_CAMBIOS_PASSWORD',
+});
+
 router.post('/login', limitePorIp, limitePorEmail, ctrl.login);
 router.post('/registrar', limiteRegistroPorIp, ctrl.registrar);
 router.post('/refresh', limiteRefreshPorIp, ctrl.refrescar);
 router.post('/logout', ctrl.logout);
 router.post('/logout-todo', auth, ctrl.logoutTodo);
 router.get('/me', auth, ctrl.me);
+router.post('/cambiar-password', auth, limiteCambioPassword, ctrl.cambiarPassword);
 
 export default router;
