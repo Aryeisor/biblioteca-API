@@ -1,0 +1,1425 @@
+openapi: 3.0.3
+
+info:
+  title: Biblioteca API
+  version: 1.0.0
+  description: |
+    API REST de una biblioteca: autores, libros, usuarios, préstamos y auditoría.
+    Esta especificación es el contrato que usa el frontend. El código de la API es la fuente de verdad:
+    si algo no coincide, el error está aquí (hay un test que comprueba que cada ruta documentada existe).
+
+    ## Flujo de autenticación (lo que tiene que hacer el frontend)
+
+    1. **Login.** `POST /auth/login` devuelve `{ "token": "..." }` (access token, dura 15 min) y la API
+       guarda además el **refresh token en una cookie `refresh_token`** (`HttpOnly`, `SameSite=Strict`,
+       `Path=/auth`). El JavaScript no puede leer esa cookie y solo viaja a `/auth/*`.
+    2. **Guardar el access token solo en memoria** (una variable), nunca en `localStorage`. Se envía en cada
+       petición protegida: `Authorization: Bearer <token>`.
+    3. **Todas las llamadas con `credentials: 'include'`** (`fetch`) para que el navegador envíe la cookie a
+       `/auth/*`. El origen del frontend debe estar en `CORS_ORIGINS` de la API.
+    4. **Token vencido.** Una respuesta `401` con `code: "TOKEN_EXPIRADO"` significa "renueva y reintenta":
+       llama a `POST /auth/refresh` (devuelve un `token` nuevo y rota la cookie) y repite la petición original
+       **una sola vez**. Si varias peticiones fallan a la vez, hay que renovar **una vez** y que las demás esperen.
+    5. **Renovaciones simultáneas.** `409 REFRESH_EN_CURSO` significa que otra pestaña ya está renovando: espera
+       un momento y vuelve a intentar; **no cierres la sesión**.
+    6. **Sesión perdida.** `401 SESION_INVALIDA` en `/auth/refresh` (o `TOKEN_INVALIDO`) significa que hay que
+       volver al login.
+    7. **Al cargar la página** el access token no existe (está en memoria): llama a `POST /auth/refresh` y luego
+       a `GET /auth/me` para saber quién es el usuario y su `rol`. Si el refresh da 401, muestra el login.
+    8. **Cerrar sesión.** `POST /auth/logout` (este dispositivo) o `POST /auth/logout-todo` (todos).
+
+    ## Errores
+
+    Todos los errores son `{ "code"?, "message", "errores"? }`. Se decide por `code`, nunca por el texto de `message`.
+    Los errores de validación (`400 VALIDACION_FALLIDA`) traen `errores: [{ campo, mensaje }]` con **todos** los
+    campos inválidos, para pintar cada mensaje junto a su input. Un `429` trae el header `Retry-After` (segundos).
+    Un `500` trae `requestId`: es el mismo `X-Request-Id` que va en la respuesta y sirve para buscarlo en los logs.
+    Cualquier operación que reciba un cuerpo JSON puede responder además `400 JSON_INVALIDO` (el cuerpo no es un
+    JSON válido) o un `4xx PETICION_INVALIDA` (otros errores de la petición, p. ej. `413` si el cuerpo pasa de
+    100 kB). No se repiten en cada operación.
+
+    ## Roles
+
+    `lector` (el que se registra), `bibliotecario` y `admin`. Cada operación indica quién puede usarla; si el rol no
+    alcanza, la respuesta es `403 PERMISO_DENEGADO`. El rol viaja dentro del access token y se vuelve a leer del
+    servidor en cada renovación: un cambio de rol se aplica como máximo 15 minutos después.
+
+    ## Paginación
+
+    - **Por página** (`pagina`, `limite`) en libros, autores y usuarios: devuelve `{ data, paginacion }` con el
+      `total` y `totalPaginas`. `limite` va de 1 a 100 (20 por defecto). Un valor inválido es un `400`, no se recorta.
+    - **Por cursor** (`cursor`, `limite`) en préstamos y auditoría: la respuesta trae `siguienteCursor`; hay que
+      repetir la misma petición con `cursor=<siguienteCursor>` hasta que sea `null`. El cursor es opaco: se usa tal cual.
+
+    ## Búsquedas y filtros
+
+    Los filtros de texto no distinguen mayúsculas ni tildes y encuentran el texto en cualquier parte. Los
+    comodines `%` y `_` se buscan como texto. Un filtro repetido (`?q=a&q=b`) o un valor fuera de la lista da `400`.
+    Un filtro vacío (`?q=`) es lo mismo que no enviarlo.
+
+    ## Préstamos
+
+    Cada préstamo vence a los 14 días (`PRESTAMO_DIAS`) y un usuario puede tener como máximo 3 préstamos sin devolver
+    (`PRESTAMOS_MAX_ACTIVOS`); el siguiente da `409 LIMITE_PRESTAMOS`. Son valores de configuración del servidor:
+    la API no los expone.
+
+    Las fechas son ISO 8601 en UTC (`2026-11-30T15:00:00.000Z`).
+
+servers:
+  - url: http://localhost:3000
+    description: Desarrollo local (el puerto sale de PORT)
+
+tags:
+  - name: Autenticación
+    description: Registro, sesión y contraseña. Las rutas de /auth tienen límite de intentos.
+  - name: Autores
+    description: Lectura pública; escribir requiere bibliotecario o admin.
+  - name: Libros
+    description: Lectura pública; escribir requiere bibliotecario o admin.
+  - name: Usuarios
+    description: Un lector solo puede ver y modificar su propio usuario.
+  - name: Préstamos
+    description: Un lector solo ve y crea los suyos; devolver es de bibliotecario o admin.
+  - name: Auditoría
+    description: Registro de acciones sensibles. Solo admin.
+  - name: Salud
+    description: Comprobaciones para el balanceador o el orquestador.
+
+paths:
+  /auth/registrar:
+    post:
+      tags: [Autenticación]
+      operationId: registrar
+      security: []
+      summary: Registra un usuario (siempre con rol lector)
+      description: Límite de 10 registros por hora por IP. El email se guarda en minúsculas.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistroEntrada'
+      responses:
+        '201':
+          description: Usuario creado (nunca incluye la contraseña)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+
+  /auth/login:
+    post:
+      tags: [Autenticación]
+      operationId: login
+      security: []
+      summary: Inicia sesión
+      description: |
+        Devuelve el access token y deja el refresh token en la cookie `refresh_token`.
+        Límites: 20 por IP y 5 por email cada 15 minutos. Un email inexistente y una contraseña incorrecta
+        dan exactamente la misma respuesta 401, a propósito.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginEntrada'
+      responses:
+        '200':
+          description: Sesión iniciada
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/CookieRefresh'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          description: Credenciales inválidas (sin `code`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: Credenciales invalidas
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+
+  /auth/refresh:
+    post:
+      tags: [Autenticación]
+      operationId: refrescarSesion
+      summary: Renueva el access token usando la cookie
+      description: |
+        No lleva body ni `Authorization`: usa la cookie `refresh_token` (hay que enviar `credentials: 'include'`).
+        Rota el refresh token: la respuesta trae una cookie nueva. Reusar un token ya usado revoca la sesión entera.
+        Límite de 60 por IP cada 15 minutos.
+      security:
+        - refreshCookie: []
+      responses:
+        '200':
+          description: Access token nuevo y cookie rotada
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/CookieRefresh'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        '401':
+          description: Sin cookie, vencida, revocada o reutilizada (`SESION_INVALIDA`). La cookie se borra.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: SESION_INVALIDA
+                message: Sesión no válida
+        '409':
+          description: Otra petición está renovando la misma sesión (`REFRESH_EN_CURSO`). Reintentar, no cerrar sesión.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: REFRESH_EN_CURSO
+                message: La sesión se está renovando, reintenta
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+
+  /auth/logout:
+    post:
+      tags: [Autenticación]
+      operationId: cerrarSesion
+      summary: Cierra la sesión de este dispositivo
+      description: Responde 204 aunque no hubiera sesión. Borra la cookie.
+      security:
+        - refreshCookie: []
+        - {}
+      responses:
+        '204':
+          description: Sesión cerrada
+
+  /auth/logout-todo:
+    post:
+      tags: [Autenticación]
+      operationId: cerrarTodasLasSesiones
+      summary: Cierra todas las sesiones del usuario
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Todas las sesiones cerradas
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+
+  /auth/me:
+    get:
+      tags: [Autenticación]
+      operationId: yo
+      summary: Usuario de la sesión actual (con su rol)
+      description: Se lee de la base, no del token, así que un cambio de rol o de nombre se ve al instante.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: El usuario autenticado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+
+  /auth/cambiar-password:
+    post:
+      tags: [Autenticación]
+      operationId: cambiarPassword
+      summary: Cambia la contraseña y cierra las demás sesiones
+      description: |
+        Se conserva la sesión de este dispositivo (la de la cookie `refresh_token`, hay que enviarla); sin una
+        cookie válida se cierran todas. Los access tokens ya emitidos siguen valiendo hasta que venzan.
+        Si `passwordActual` no coincide responde **400** (no 401, para que el frontend no intente renovar la sesión).
+        Límite de 5 intentos cada 15 minutos por usuario.
+      security:
+        - bearerAuth: []
+          refreshCookie: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CambiarPasswordEntrada'
+      responses:
+        '204':
+          description: Contraseña cambiada
+        '400':
+          description: |
+            `VALIDACION_FALLIDA` (nueva inválida o igual a la actual) o `PASSWORD_ACTUAL_INCORRECTA`
+            (con `errores[0].campo = "passwordActual"`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: PASSWORD_ACTUAL_INCORRECTA
+                message: La contraseña actual es incorrecta
+                errores:
+                  - campo: passwordActual
+                    mensaje: La contraseña actual es incorrecta
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+
+  /autores:
+    get:
+      tags: [Autores]
+      operationId: listarAutores
+      security: []
+      summary: Lista los autores (paginado, con búsqueda por nombre)
+      description: Pública. Ordenado por id. Para un selector de autores conviene buscar con `q` en vez de cargarlos todos.
+      parameters:
+        - name: q
+          in: query
+          description: Texto dentro del nombre
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Limite'
+      responses:
+        '200':
+          description: Página de autores
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaAutores'
+        '400':
+          $ref: '#/components/responses/Validacion'
+    post:
+      tags: [Autores]
+      operationId: crearAutor
+      summary: Crea un autor
+      description: Requiere bibliotecario o admin.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutorEntrada'
+      responses:
+        '201':
+          description: Autor creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Autor'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+
+  /autores/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Autores]
+      operationId: obtenerAutor
+      security: []
+      summary: Obtiene un autor
+      responses:
+        '200':
+          description: El autor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Autor'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+    put:
+      tags: [Autores]
+      operationId: actualizarAutor
+      summary: Actualiza un autor
+      description: Requiere bibliotecario o admin.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutorEntrada'
+      responses:
+        '200':
+          description: Autor actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Autor'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+    delete:
+      tags: [Autores]
+      operationId: eliminarAutor
+      summary: Elimina un autor
+      description: Solo admin. Un autor con libros no se puede borrar (409 REGISTRO_RELACIONADO).
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Autor eliminado
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+
+  /libros:
+    get:
+      tags: [Libros]
+      operationId: listarLibros
+      security: []
+      summary: Lista los libros (paginado, con filtros, búsqueda y orden)
+      description: |
+        Pública. Los filtros se combinan con AND y `paginacion.total` cuenta solo lo que cumple los filtros.
+        Con cualquier orden, los empates se desempatan por `id`.
+      parameters:
+        - name: q
+          in: query
+          description: Busca el texto en el título, en el nombre del autor o en el ISBN (la caja de búsqueda)
+          schema:
+            type: string
+        - name: titulo
+          in: query
+          description: Texto dentro del título
+          schema:
+            type: string
+        - name: isbn
+          in: query
+          description: Texto dentro del ISBN
+          schema:
+            type: string
+        - name: autorId
+          in: query
+          description: Solo los libros de ese autor
+          schema:
+            type: integer
+            minimum: 1
+        - name: disponible
+          in: query
+          description: '`true`: con stock (> 0). `false`: agotados (stock 0).'
+          schema:
+            type: string
+            enum: ['true', 'false']
+        - name: ordenar
+          in: query
+          schema:
+            type: string
+            enum: [id, titulo, autor, stock]
+            default: id
+        - name: direccion
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Limite'
+      responses:
+        '200':
+          description: Página de libros
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaLibros'
+        '400':
+          $ref: '#/components/responses/Validacion'
+    post:
+      tags: [Libros]
+      operationId: crearLibro
+      summary: Crea un libro
+      description: Requiere bibliotecario o admin. El `autorId` debe existir (si no, 404).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LibroEntrada'
+      responses:
+        '201':
+          description: Libro creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Libro'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+
+  /libros/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Libros]
+      operationId: obtenerLibro
+      security: []
+      summary: Obtiene un libro
+      responses:
+        '200':
+          description: El libro
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Libro'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+    put:
+      tags: [Libros]
+      operationId: actualizarLibro
+      summary: Reemplaza todos los campos de un libro
+      description: |
+        Requiere bibliotecario o admin. Es un reemplazo completo: un `isbn` ausente queda en `null` y un
+        `stock` ausente queda en 0. Para cambiar solo el stock usa `PATCH /libros/{id}/stock`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LibroEntrada'
+      responses:
+        '200':
+          description: Libro actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Libro'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+    delete:
+      tags: [Libros]
+      operationId: eliminarLibro
+      summary: Elimina un libro
+      description: Solo admin. Un libro con préstamos no se puede borrar (409 REGISTRO_RELACIONADO).
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Libro eliminado
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+
+  /libros/{id}/stock:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Libros]
+      operationId: actualizarStockLibro
+      summary: Cambia solo el stock de un libro
+      description: Requiere bibliotecario o admin. El stock es obligatorio aquí.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockEntrada'
+      responses:
+        '200':
+          description: Libro con el stock nuevo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Libro'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+
+  /usuarios:
+    get:
+      tags: [Usuarios]
+      operationId: listarUsuarios
+      summary: Lista los usuarios (paginado, con filtros)
+      description: Requiere bibliotecario o admin. Ordenado por id.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          description: Texto dentro del nombre o del email
+          schema:
+            type: string
+        - name: rol
+          in: query
+          schema:
+            $ref: '#/components/schemas/Rol'
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Limite'
+      responses:
+        '200':
+          description: Página de usuarios
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaUsuarios'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+
+  /usuarios/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Usuarios]
+      operationId: obtenerUsuario
+      summary: Obtiene un usuario
+      description: Un lector solo puede pedir el suyo (403 si pide otro).
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: El usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+    put:
+      tags: [Usuarios]
+      operationId: actualizarUsuario
+      summary: Actualiza nombre y email de un usuario
+      description: Cada usuario puede modificar el suyo; un admin puede modificar cualquiera. No cambia la contraseña ni el rol.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UsuarioEntrada'
+      responses:
+        '200':
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+    delete:
+      tags: [Usuarios]
+      operationId: eliminarUsuario
+      summary: Elimina un usuario
+      description: |
+        Cada usuario puede borrar el suyo; un admin puede borrar cualquiera menos a sí mismo (400). Un usuario con
+        préstamos no se puede borrar (409 REGISTRO_RELACIONADO).
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Usuario eliminado
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+
+  /usuarios/{id}/rol:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Usuarios]
+      operationId: cambiarRolUsuario
+      summary: Cambia el rol de un usuario
+      description: Solo admin. Un admin no puede quitarse el rol a sí mismo (400). El cambio queda en la auditoría.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rol]
+              properties:
+                rol:
+                  $ref: '#/components/schemas/Rol'
+      responses:
+        '200':
+          description: Usuario con el rol nuevo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+
+  /prestamos:
+    get:
+      tags: [Préstamos]
+      operationId: listarPrestamos
+      summary: Lista los préstamos (paginado por cursor, del más reciente al más viejo)
+      description: |
+        Un lector solo ve los suyos. Bibliotecario y admin ven todos y pueden filtrar por `usuarioId` y `libroId`.
+        Los filtros se combinan entre sí y con el cursor.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: activos
+          in: query
+          description: '`true`: solo los no devueltos. `false` u omitido no filtra.'
+          schema:
+            type: string
+            enum: ['true', 'false']
+        - name: vencidos
+          in: query
+          description: '`true`: solo los no devueltos con la fecha límite ya pasada.'
+          schema:
+            type: string
+            enum: ['true', 'false']
+        - name: usuarioId
+          in: query
+          description: Préstamos de ese usuario. Un lector solo puede usar su propio id (403 con otro).
+          schema:
+            type: integer
+            minimum: 1
+        - name: libroId
+          in: query
+          description: Préstamos de ese libro (un lector ve solo los suyos de ese libro)
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limite'
+      responses:
+        '200':
+          description: Página de préstamos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaPrestamos'
+        '400':
+          description: '`VALIDACION_FALLIDA` o `CURSOR_INVALIDO` (el cursor no salió de una respuesta de la API)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+    post:
+      tags: [Préstamos]
+      operationId: prestarLibro
+      summary: Presta un libro
+      description: |
+        Descuenta 1 de stock. Un lector presta siempre a su nombre (se ignora `usuarioId`); bibliotecario y admin
+        pueden indicar `usuarioId`. Errores 409: `LIMITE_PRESTAMOS` (el usuario ya tiene el máximo de préstamos
+        activos), `PRESTAMO_DUPLICADO` (ya tiene ese libro prestado) o sin stock (sin `code`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrestamoEntrada'
+      responses:
+        '201':
+          description: Préstamo creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Prestamo'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+
+  /prestamos/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Préstamos]
+      operationId: obtenerPrestamo
+      summary: Obtiene un préstamo
+      description: Un lector solo puede ver los suyos (403 con el de otro).
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: El préstamo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Prestamo'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+
+  /prestamos/{id}/devolver:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Préstamos]
+      operationId: devolverPrestamo
+      summary: Marca un préstamo como devuelto
+      description: Solo bibliotecario o admin (un lector recibe 403 aunque sea su préstamo). Suma 1 al stock. Un préstamo ya devuelto da 409.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: El préstamo devuelto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Prestamo'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+
+  /auditoria:
+    get:
+      tags: [Auditoría]
+      operationId: listarAuditoria
+      summary: Lista el registro de auditoría (paginado por cursor)
+      description: Solo admin. Del más reciente al más viejo. Nunca contiene contraseñas, tokens ni emails completos.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: accion
+          in: query
+          schema:
+            $ref: '#/components/schemas/AccionAuditoria'
+        - name: actorId
+          in: query
+          description: Quién hizo la acción
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/Cursor'
+        - name: limite
+          in: query
+          description: De 1 a 200 (50 por defecto)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Página de eventos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaAuditoria'
+        '400':
+          description: '`VALIDACION_FALLIDA` o `CURSOR_INVALIDO` (el cursor no salió de una respuesta de la API)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+
+  /health:
+    get:
+      tags: [Salud]
+      operationId: salud
+      security: []
+      summary: Liveness (el proceso está vivo)
+      description: No toca la base de datos.
+      responses:
+        '200':
+          description: Vivo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadoSalud'
+
+  /health/ready:
+    get:
+      tags: [Salud]
+      operationId: saludLista
+      security: []
+      summary: Readiness (puede atender peticiones)
+      responses:
+        '200':
+          description: Listo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadoSalud'
+        '503':
+          description: Se está apagando (`APAGANDO`) o la base no responde (`BD_NO_DISPONIBLE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token (dura 15 min). Se obtiene en `POST /auth/login` o `POST /auth/refresh`.
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
+      description: Refresh token. Lo pone la API (HttpOnly); el navegador lo envía solo a /auth/* con `credentials include`.
+
+  headers:
+    CookieRefresh:
+      description: Cookie `refresh_token` (HttpOnly, SameSite=Strict, Path=/auth, Secure en HTTPS)
+      schema:
+        type: string
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    Pagina:
+      name: pagina
+      in: query
+      description: Número de página (desde 1)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Limite:
+      name: limite
+      in: query
+      description: Tamaño de página, de 1 a 100
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      description: 'El `siguienteCursor` de la respuesta anterior. Opaco: se usa tal cual.'
+      schema:
+        type: string
+
+  responses:
+    Validacion:
+      description: Datos inválidos (`VALIDACION_FALLIDA`) con `errores` por campo, o un id de la ruta inválido
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: VALIDACION_FALLIDA
+            message: El nombre es obligatorio
+            errores:
+              - campo: nombre
+                mensaje: El nombre es obligatorio
+              - campo: email
+                mensaje: El formato del email no es válido
+    NoAutenticado:
+      description: Falta el token (`TOKEN_REQUERIDO`), venció (`TOKEN_EXPIRADO`, hay que renovarlo) o no es válido (`TOKEN_INVALIDO`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: TOKEN_EXPIRADO
+            message: El token expiró
+    Prohibido:
+      description: El rol no alcanza o el recurso es de otro usuario (`PERMISO_DENEGADO`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: PERMISO_DENEGADO
+            message: No tienes permiso para esta accion
+    NoEncontrado:
+      description: El registro no existe
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            message: Libro no encontrado
+    Conflicto:
+      description: |
+        Valor duplicado (`REGISTRO_DUPLICADO`), registro relacionado con otros datos (`REGISTRO_RELACIONADO`),
+        préstamo duplicado (`PRESTAMO_DUPLICADO`), límite de préstamos (`LIMITE_PRESTAMOS`) o un estado que no
+        lo permite (sin stock, préstamo ya devuelto: sin `code`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: REGISTRO_DUPLICADO
+            message: Ya existe un registro con ese valor
+    DemasiadasPeticiones:
+      description: |
+        Demasiados intentos. Reintentar pasados `Retry-After` segundos. El `code` dice qué límite se superó:
+        `DEMASIADAS_PETICIONES` (login, por IP), `DEMASIADOS_INTENTOS` (login, por email),
+        `DEMASIADOS_REGISTROS` (registro, por IP), `DEMASIADOS_REFRESCOS` (refresh, por IP) o
+        `DEMASIADOS_CAMBIOS_PASSWORD` (cambio de contraseña, por usuario).
+      headers:
+        Retry-After:
+          description: Segundos hasta que se reinicia la ventana
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: DEMASIADOS_INTENTOS
+            message: Demasiadas peticiones, intenta mas tarde
+
+  schemas:
+    Error:
+      type: object
+      required: [message]
+      properties:
+        code:
+          type: string
+          description: Código estable para decidir en el frontend. Algunos errores no lo traen.
+          example: VALIDACION_FALLIDA
+        message:
+          type: string
+        errores:
+          type: array
+          description: Solo en `VALIDACION_FALLIDA` y `PASSWORD_ACTUAL_INCORRECTA`
+          items:
+            $ref: '#/components/schemas/ErrorCampo'
+        requestId:
+          type: string
+          description: Solo en los 500
+    ErrorCampo:
+      type: object
+      required: [campo, mensaje]
+      properties:
+        campo:
+          type: string
+          description: Nombre del campo del body o del parámetro (`body` si el error es de todo el cuerpo)
+          example: email
+        mensaje:
+          type: string
+    Rol:
+      type: string
+      enum: [lector, bibliotecario, admin]
+    Token:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: Access token (JWT)
+    RegistroEntrada:
+      type: object
+      required: [nombre, email, password]
+      properties:
+        nombre:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          maxLength: 150
+        password:
+          type: string
+          minLength: 8
+          description: Mínimo 8 caracteres y máximo 72 **bytes** (una ñ ocupa 2 y un emoji 4)
+    LoginEntrada:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+    CambiarPasswordEntrada:
+      type: object
+      required: [passwordActual, passwordNueva]
+      properties:
+        passwordActual:
+          type: string
+        passwordNueva:
+          type: string
+          minLength: 8
+          description: Mismas reglas que `password` al registrarse; debe ser distinta de la actual
+    Usuario:
+      type: object
+      required: [id, nombre, email, rol, created_at]
+      properties:
+        id:
+          type: integer
+        nombre:
+          type: string
+        email:
+          type: string
+        rol:
+          $ref: '#/components/schemas/Rol'
+        created_at:
+          type: string
+          format: date-time
+    UsuarioEntrada:
+      type: object
+      required: [nombre, email]
+      properties:
+        nombre:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          maxLength: 150
+    Autor:
+      type: object
+      required: [id, nombre, created_at]
+      properties:
+        id:
+          type: integer
+        nombre:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    AutorEntrada:
+      type: object
+      required: [nombre]
+      properties:
+        nombre:
+          type: string
+          maxLength: 100
+    Libro:
+      type: object
+      required: [id, titulo, isbn, stock, autor_id, autor]
+      properties:
+        id:
+          type: integer
+        titulo:
+          type: string
+        isbn:
+          type: string
+          nullable: true
+        stock:
+          type: integer
+          minimum: 0
+        autor_id:
+          type: integer
+        autor:
+          type: string
+          description: Nombre del autor
+    LibroEntrada:
+      type: object
+      required: [titulo, autorId]
+      properties:
+        titulo:
+          type: string
+          maxLength: 200
+        isbn:
+          type: string
+          nullable: true
+          maxLength: 20
+          description: Opcional y único. Vacío o ausente se guarda como null.
+        autorId:
+          type: integer
+          minimum: 1
+        stock:
+          type: integer
+          minimum: 0
+          default: 0
+    StockEntrada:
+      type: object
+      required: [stock]
+      properties:
+        stock:
+          type: integer
+          minimum: 0
+    Prestamo:
+      type: object
+      required:
+        - id
+        - fecha_prestamo
+        - fecha_devolucion
+        - fecha_vencimiento
+        - vencido
+        - libro_id
+        - libro
+        - usuario_id
+        - usuario
+      properties:
+        id:
+          type: integer
+        fecha_prestamo:
+          type: string
+          format: date-time
+        fecha_devolucion:
+          type: string
+          format: date-time
+          nullable: true
+          description: null = todavía no devuelto
+        fecha_vencimiento:
+          type: string
+          format: date-time
+          description: Fecha límite para devolver
+        vencido:
+          type: boolean
+          description: true solo si sigue sin devolver y la fecha límite ya pasó
+        libro_id:
+          type: integer
+        libro:
+          type: string
+          description: Título del libro
+        usuario_id:
+          type: integer
+        usuario:
+          type: string
+          description: Nombre del usuario
+    PrestamoEntrada:
+      type: object
+      required: [libroId]
+      properties:
+        libroId:
+          type: integer
+          minimum: 1
+        usuarioId:
+          type: integer
+          minimum: 1
+          description: Solo lo respeta bibliotecario o admin; un lector presta siempre a su nombre
+    AccionAuditoria:
+      type: string
+      enum:
+        - registro
+        - login_exitoso
+        - login_fallido
+        - refresh_reuso_detectado
+        - logout
+        - logout_todo
+        - rol_cambiado
+        - password_cambiada
+        - usuario_eliminado
+    EntradaAuditoria:
+      type: object
+      required: [id, creado_en, accion, actor_id, objetivo_id, ip, request_id, detalle]
+      properties:
+        id:
+          type: integer
+        creado_en:
+          type: string
+          format: date-time
+        accion:
+          $ref: '#/components/schemas/AccionAuditoria'
+        actor_id:
+          type: integer
+          nullable: true
+          description: Quién lo hizo (null = nadie autenticado, p. ej. un login fallido)
+        objetivo_id:
+          type: integer
+          nullable: true
+          description: Sobre quién
+        ip:
+          type: string
+          nullable: true
+        request_id:
+          type: string
+          nullable: true
+        detalle:
+          type: object
+          additionalProperties: true
+          description: Datos mínimos de cada acción (p. ej. `de` y `a` en `rol_cambiado`)
+    PaginacionPagina:
+      type: object
+      required: [pagina, limite, total, totalPaginas]
+      properties:
+        pagina:
+          type: integer
+        limite:
+          type: integer
+        total:
+          type: integer
+          description: Total de filas que cumplen los filtros (no solo las de esta página)
+        totalPaginas:
+          type: integer
+    PaginacionCursor:
+      type: object
+      required: [limite, siguienteCursor]
+      properties:
+        limite:
+          type: integer
+        siguienteCursor:
+          type: string
+          nullable: true
+          description: null = no hay más páginas
+    PaginaAutores:
+      type: object
+      required: [data, paginacion]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Autor'
+        paginacion:
+          $ref: '#/components/schemas/PaginacionPagina'
+    PaginaLibros:
+      type: object
+      required: [data, paginacion]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Libro'
+        paginacion:
+          $ref: '#/components/schemas/PaginacionPagina'
+    PaginaUsuarios:
+      type: object
+      required: [data, paginacion]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Usuario'
+        paginacion:
+          $ref: '#/components/schemas/PaginacionPagina'
+    PaginaPrestamos:
+      type: object
+      required: [data, paginacion]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Prestamo'
+        paginacion:
+          $ref: '#/components/schemas/PaginacionCursor'
+    PaginaAuditoria:
+      type: object
+      required: [data, paginacion]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntradaAuditoria'
+        paginacion:
+          $ref: '#/components/schemas/PaginacionCursor'
+    EstadoSalud:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ok

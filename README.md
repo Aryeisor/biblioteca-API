@@ -362,6 +362,18 @@ Errores de token (todos con estado `401`):
 | Token expirado                                     | `{ "code": "TOKEN_EXPIRADO", "message": "El token expiró" }`  |
 | Token mal formado, firma alterada u otro algoritmo | `{ "code": "TOKEN_INVALIDO", "message": "Token inválido" }`   |
 
+## Documentación de la API (OpenAPI)
+
+El contrato completo de la API está en [`docs/openapi.yaml`](docs/openapi.yaml) (OpenAPI 3.0.3): todas las rutas, sus parámetros, cuerpos, respuestas y códigos de error, quién puede usar cada una y, en la descripción inicial, el **flujo de autenticación del frontend** (login, access token en memoria, renovación con `POST /auth/refresh` ante `TOKEN_EXPIRADO`, `REFRESH_EN_CURSO`, `SESION_INVALIDA` y la carga de la página con `GET /auth/me`). Es el documento que debe leer quien construya el cliente.
+
+Para verlo (la API no lo sirve; es un archivo):
+
+- **VS Code:** con la extensión _OpenAPI (Swagger) Editor_, abrir el archivo y usar la vista previa. La extensión es opcional: solo es una comodidad del editor.
+- **Sin instalar nada en el proyecto:** pegar el contenido en [editor.swagger.io](https://editor.swagger.io), o ejecutar `npx @redocly/cli build-docs docs/openapi.yaml`, que genera `redoc-static.html` para abrirlo en el navegador (necesita conexión; no se sube al repositorio).
+- **Tipos para el frontend:** `npx openapi-typescript ../biblioteca-API/docs/openapi.yaml -o src/lib/api-types.ts` genera los tipos TypeScript de todas las respuestas y cuerpos.
+
+Un test (`tests/openapi.test.ts`) comprueba que cada ruta documentada existe en la API, que los `operationId` no se repiten y que no hay `$ref` rotos. No comprueba que los campos de cada respuesta coincidan con el documento: ante un cambio en la API hay que actualizar `docs/openapi.yaml` en el mismo PR.
+
 ## Endpoints
 
 ### Health checks — `/health`
@@ -659,7 +671,7 @@ Valores de `code`:
 | `TOKEN_INVALIDO`              | 401    | El token es inválido                                                                      |
 | `JSON_INVALIDO`               | 400    | El cuerpo de la petición no es un JSON válido                                             |
 | `VALIDACION_FALLIDA`          | 400    | Datos incorrectos; trae `errores: [{ campo, mensaje }]` (ver abajo)                       |
-| `CURSOR_INVALIDO`             | 400    | El `cursor` de `GET /prestamos` no es válido (no salió de una respuesta de la API)        |
+| `CURSOR_INVALIDO`             | 400    | El `cursor` de `/prestamos` o `/auditoria` no es válido (no salió de la API)              |
 | `PETICION_INVALIDA`           | 4xx    | Otros errores de la petición detectados por Express (ej. cuerpo demasiado grande)         |
 | `PERMISO_DENEGADO`            | 403    | El rol del token no puede usar ese endpoint (ver [roles](#rutas-protegidas-y-roles-rbac)) |
 | `REGISTRO_DUPLICADO`          | 409    | Valor único repetido (ISBN, email)                                                        |
@@ -706,6 +718,7 @@ db/
   migrations/         # el esquema, versionado: 000 inicial, 001 rol, 002 índice, 003 préstamo único, 004 email, 005 updated_at, 006 password, 007 refresh_tokens, 008 audit_log, 009 índice por libro, 010 unaccent, 011 vencimiento
   scripts/            # seed-rendimiento.sql: datos de prueba para medir consultas
 docs/
+  openapi.yaml             # contrato de la API (OpenAPI 3.0.3) y flujo de autenticación del frontend
   rbac-matriz-permisos.md  # matriz de permisos por rol y las decisiones detrás
   evaluacion-orm.md        # experimento con Drizzle en un repositorio: hallazgos y decisión
 src/
@@ -750,7 +763,8 @@ src/
     cursor.ts         # cursor opaco y paginarPorCursor (préstamos y auditoría)
 tests/                # tests con node:test y Supertest contra la base de prueba
   helpers.ts, almacen-limites.test.ts, auth.test.ts, autores.test.ts, health.test.ts, libros.test.ts,
-  prestamos.test.ts, seguridad.test.ts, sesiones.test.ts, usuarios.test.ts, auditoria.test.ts, esquema.test.ts, migraciones.test.ts
+  prestamos.test.ts, seguridad.test.ts, sesiones.test.ts, usuarios.test.ts, auditoria.test.ts, esquema.test.ts, migraciones.test.ts,
+  openapi.test.ts
 .github/workflows/ci.yml  # integración continua (GitHub Actions) con PostgreSQL y Redis
 tsconfig.json         # TypeScript estricto para revisar tipos (npm run typecheck)
 tsconfig.build.json   # build: compila solo src/ a dist/ (npm run build)

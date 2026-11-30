@@ -4,4 +4,5 @@ dist
 .env.test
 .claude
 .md
+redoc-static.html
 
