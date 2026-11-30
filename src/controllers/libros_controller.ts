@@ -2,8 +2,20 @@ import type { Request, Response } from 'express';
 import * as service from '../services/libros_services.js';
 
 export const listar = async (req: Request, res: Response): Promise<void> => {
-    const { titulo, pagina, limite } = req.query;
-    res.json(await service.listar({ titulo, pagina, limite }));
+    const { titulo, q, isbn, autorId, disponible, ordenar, direccion, pagina, limite } = req.query;
+    res.json(
+        await service.listar({
+            titulo,
+            q,
+            isbn,
+            autorId,
+            disponible,
+            ordenar,
+            direccion,
+            pagina,
+            limite,
+        }),
+    );
 };
 
 export const obtenerPorId = async (req: Request, res: Response): Promise<void> => {

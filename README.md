@@ -207,11 +207,11 @@ Los tests cubren:
 
 - **Autenticación**: registro (email en minúsculas, sin password en la respuesta, email repetido, contraseña corta, email inválido), login correcto e incorrecto (mismo mensaje 401), rutas protegidas sin token o con token inválido, token vencido (`TOKEN_EXPIRADO`) y token con la firma alterada (`TOKEN_INVALIDO`).
 - **Rate limiting**: el 6.º intento con el mismo email (aunque cambien mayúsculas o espacios) da 429 con `Retry-After`, bloquear un email no afecta a otro, el límite por IP, y un `X-Forwarded-For` inventado no esquiva el límite.
-- **Autores**: validación del body.
-- **Libros**: rutas públicas y protegidas, autor inexistente, stock negativo, ISBN repetido, JSON mal formado (400), `PATCH /libros/:id/stock`, filtro por título y paginación (páginas distintas, total con filtro, límite inválido y página fuera de rango).
-- **Usuarios**: todas las rutas requieren token, nunca se devuelve el password, y `PUT`/`DELETE` sobre otro usuario responden 403; paginación por offset (páginas distintas, página fuera de rango con el total real y parámetros inválidos).
+- **Autores**: validación del body, búsqueda `?q=` y paginación (`{ data, paginacion }`).
+- **Libros**: rutas públicas y protegidas, autor inexistente, stock negativo, ISBN repetido, JSON mal formado (400), `PATCH /libros/:id/stock`, filtros (`q`, `titulo`, `isbn`, `autorId`, `disponible`), orden con lista cerrada, comodines `%`/`_` como texto, valores inválidos (400), parámetros vacíos de los listados (equivalen a omitirlos) y paginación (páginas distintas, total con filtro, límite inválido y página fuera de rango).
+- **Usuarios**: todas las rutas requieren token, nunca se devuelve el password, y `PUT`/`DELETE` sobre otro usuario responden 403; paginación por offset (páginas distintas, página fuera de rango con el total real y parámetros inválidos) y filtros `q` y `rol`.
 - **Contrato para el frontend**: `GET /auth/me` (401 sin token; devuelve el usuario con `rol` y sin password), las respuestas de usuarios incluyen `rol`, y los errores `VALIDACION_FALLIDA` traen `errores` con `campo` nunca vacío.
-- **Préstamos**: el usuario se toma del token, el stock baja al prestar y sube al devolver, sin stock responde 409, un préstamo solo se puede devolver una vez (409 y el stock no vuelve a subir) y solo por su dueño (403); paginación con cursor (recorrer todas las páginas sin repetidos ni faltantes, combinada con `activos=true` y con el filtro del lector, cursor inválido).
+- **Préstamos**: el usuario se toma del token, el stock baja al prestar y sube al devolver, sin stock responde 409, un préstamo solo se puede devolver una vez (409 y el stock no vuelve a subir) y solo bibliotecario o admin pueden devolver (un lector recibe 403); paginación con cursor (recorrer todas las páginas sin repetidos ni faltantes, combinada con `activos=true` y con el filtro del lector, cursor inválido) y filtros `libroId`/`usuarioId` (incluido el 403 de un lector que pide otro usuario), y validación de `activos`.
 - **Concurrencia**: con un libro de stock 1, dos préstamos simultáneos de usuarios distintos no pueden ocurrir a la vez: uno responde 201, el otro 409 y el stock queda en 0.
 - **Roles (RBAC)**: cada endpoint rechaza con 403 `PERMISO_DENEGADO` a los roles que no le corresponden; un lector no puede devolver préstamos ni listar usuarios; un admin no puede quitarse el rol ni borrarse a sí mismo; el `rol` enviado en `POST /auth/registrar` se ignora.
 - **Health checks**: `/health` responde siempre y `/health/ready` responde 503 cuando la base no está disponible.
@@ -387,23 +387,25 @@ En Windows, fuera de Docker, solo llega `SIGINT` (Ctrl+C).
 
 ### Autores — `/autores`
 
-| Método | Ruta           | Descripción             | Body                                     |
-| ------ | -------------- | ----------------------- | ---------------------------------------- |
-| GET    | `/autores`     | Lista todos los autores | —                                        |
-| GET    | `/autores/:id` | Obtiene un autor        | —                                        |
-| POST   | `/autores`     | Crea un autor           | `{ "nombre": "Gabriel García Márquez" }` |
-| PUT    | `/autores/:id` | Actualiza un autor      | `{ "nombre": "..." }`                    |
-| DELETE | `/autores/:id` | Elimina un autor        | —                                        |
+| Método | Ruta           | Descripción                                          | Body                                     |
+| ------ | -------------- | ---------------------------------------------------- | ---------------------------------------- |
+| GET    | `/autores`     | Lista los autores paginados (`?q=` busca por nombre) | —                                        |
+| GET    | `/autores/:id` | Obtiene un autor                                     | —                                        |
+| POST   | `/autores`     | Crea un autor                                        | `{ "nombre": "Gabriel García Márquez" }` |
+| PUT    | `/autores/:id` | Actualiza un autor                                   | `{ "nombre": "..." }`                    |
+| DELETE | `/autores/:id` | Elimina un autor                                     | —                                        |
 
 Reglas: `nombre` obligatorio (máx. 100 caracteres).
+
+`GET /autores` se pagina por offset igual que `GET /libros` (`pagina`, `limite`, respuesta `{ data, paginacion }`) y acepta `?q=` para buscar dentro del nombre sin distinguir mayúsculas ni tildes (ver [filtros de libros](#filtros-búsqueda-y-orden-de-get-libros)). Ordena por `id`. Antes devolvía un arreglo con todos los autores: **el frontend debe leer `data`**; para un selector de autores conviene buscar con `?q=` en vez de cargarlos todos.
 
 ### Libros — `/libros`
 
 | Método | Ruta                         | Descripción                                       | Body                                                                                       |
 | ------ | ---------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | GET    | `/libros`                    | Lista los libros paginados (con nombre del autor) | —                                                                                          |
-| GET    | `/libros?titulo=cien`        | Filtra por título (sin distinguir mayúsculas)     | —                                                                                          |
-| GET    | `/libros?pagina=2&limite=10` | Página concreta (se combina con `titulo`)         | —                                                                                          |
+| GET    | `/libros?q=borges`           | Busca en título, autor e ISBN (ver filtros)       | —                                                                                          |
+| GET    | `/libros?pagina=2&limite=10` | Página concreta (se combina con los filtros)      | —                                                                                          |
 | GET    | `/libros/:id`                | Obtiene un libro                                  | —                                                                                          |
 | POST   | `/libros`                    | Crea un libro                                     | `{ "titulo": "Cien años de soledad", "isbn": "978-0307474728", "autorId": 1, "stock": 3 }` |
 | PUT    | `/libros/:id`                | Actualiza un libro                                | Igual que POST                                                                             |
@@ -412,12 +414,32 @@ Reglas: `nombre` obligatorio (máx. 100 caracteres).
 
 Reglas: `titulo` obligatorio (máx. 200 caracteres); `isbn` opcional y único (máx. 20); `autorId` debe existir (si no, 404); `stock` entero ≥ 0, por defecto 0 (en el PATCH es obligatorio).
 
+#### Filtros, búsqueda y orden de `GET /libros`
+
+Todos son opcionales, se combinan con **AND** y el `total` de la paginación cuenta solo lo que cumple los filtros.
+
+| Parámetro    | Ejemplo           | Qué hace                                                                                   |
+| ------------ | ----------------- | ------------------------------------------------------------------------------------------ |
+| `q`          | `q=borges`        | Busca el texto en el título, en el nombre del autor **o** en el ISBN (la caja de búsqueda) |
+| `titulo`     | `titulo=cien`     | Solo en el título                                                                          |
+| `isbn`       | `isbn=978`        | Solo en el ISBN (contiene el texto)                                                        |
+| `autorId`    | `autorId=3`       | Solo los libros de ese autor                                                               |
+| `disponible` | `disponible=true` | `true`: con stock (> 0). `false`: agotados (stock 0)                                       |
+| `ordenar`    | `ordenar=titulo`  | `id` (por defecto), `titulo`, `autor` o `stock`                                            |
+| `direccion`  | `direccion=desc`  | `asc` (por defecto) o `desc`                                                               |
+
+- Las búsquedas de texto no distinguen mayúsculas y encuentran el texto en cualquier parte. En título, autor, nombre y email tampoco distinguen tildes (`cortazar` encuentra "Cortázar"; la `ñ` equivale a `n`). Los comodines `%` y `_` se buscan **como texto** (`titulo=%` no devuelve todo).
+- Un valor inválido (`ordenar=password`, `disponible=quizas`, `autorId=abc`) o un filtro repetido (`?q=a&q=b`) responde **400** `VALIDACION_FALLIDA`. El orden se elige de una lista cerrada: lo que escribe el cliente nunca llega al SQL.
+- Con cualquier orden, los libros que empatan se desempatan por `id`, así que una página nunca repite ni se salta libros.
+
 #### Paginación de `GET /libros`
 
 | Parámetro | Tipo   | Por defecto | Reglas        |
 | --------- | ------ | ----------- | ------------- |
 | `pagina`  | entero | `1`         | ≥ 1           |
 | `limite`  | entero | `20`        | entre 1 y 100 |
+
+En todos los listados, un parámetro vacío de la URL (`?autorId=&limite=`) equivale a no enviarlo: no filtra o usa el valor por defecto, y un `cursor` vacío pide la primera página. Esto no aplica a los bodies ni a los `:id` de la ruta.
 
 Un valor fuera de rango o que no sea entero (ej. `limite=5000`, `pagina=abc`) responde **400**; no se recorta en silencio, para que el cliente sepa que pidió algo inválido.
 
@@ -444,13 +466,13 @@ La respuesta es un objeto con los datos de la página y la información para nav
 
 ### Usuarios — `/usuarios`
 
-| Método | Ruta                | Descripción                                          | Body                                                   |
-| ------ | ------------------- | ---------------------------------------------------- | ------------------------------------------------------ |
-| GET    | `/usuarios`         | Lista los usuarios paginados (`?pagina=2&limite=10`) | —                                                      |
-| GET    | `/usuarios/:id`     | Obtiene un usuario                                   | —                                                      |
-| PUT    | `/usuarios/:id`     | Actualiza un usuario (el propio; admin: cualquiera)  | `{ "nombre": "Ana Pérez", "email": "ana@correo.com" }` |
-| DELETE | `/usuarios/:id`     | Elimina un usuario (ver reglas abajo)                | —                                                      |
-| PATCH  | `/usuarios/:id/rol` | Cambia el rol de un usuario (solo admin)             | `{ "rol": "bibliotecario" }`                           |
+| Método | Ruta                | Descripción                                                               | Body                                                   |
+| ------ | ------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------ |
+| GET    | `/usuarios`         | Lista los usuarios paginados (`?pagina=2&limite=10`; filtros `q` y `rol`) | —                                                      |
+| GET    | `/usuarios/:id`     | Obtiene un usuario                                                        | —                                                      |
+| PUT    | `/usuarios/:id`     | Actualiza un usuario (el propio; admin: cualquiera)                       | `{ "nombre": "Ana Pérez", "email": "ana@correo.com" }` |
+| DELETE | `/usuarios/:id`     | Elimina un usuario (ver reglas abajo)                                     | —                                                      |
+| PATCH  | `/usuarios/:id/rol` | Cambia el rol de un usuario (solo admin)                                  | `{ "rol": "bibliotecario" }`                           |
 
 El alta de usuarios se hace con `POST /auth/registrar`. Todas las rutas requieren token; para un lector, `GET /usuarios/:id`, `PUT` y `DELETE` sobre otro usuario responden 403. `GET /usuarios` es solo para bibliotecario y admin. `PATCH /usuarios/:id/rol` es solo de admin: el `rol` debe ser `lector`, `bibliotecario` o `admin` (si no, 400) y un admin no puede quitarse el rol a sí mismo ni borrarse (400). Ver [rutas protegidas y roles](#rutas-protegidas-y-roles-rbac).
 
@@ -460,7 +482,7 @@ El alta de usuarios se hace con `POST /auth/registrar`. Todas las rutas requiere
 
 Reglas: `nombre` obligatorio (máx. 100 caracteres); `email` obligatorio, con formato válido, único (máx. 150) y se guarda en minúsculas.
 
-`GET /usuarios` se pagina por offset igual que `GET /libros`: mismos parámetros (`pagina`, `limite`), mismas reglas y misma respuesta `{ data, paginacion }` (ver [paginación de libros](#paginación-de-get-libros)). Ordena por `id`.
+`GET /usuarios` se pagina por offset igual que `GET /libros`: mismos parámetros (`pagina`, `limite`), mismas reglas y misma respuesta `{ data, paginacion }` (ver [paginación de libros](#paginación-de-get-libros)). Ordena por `id`. Filtros opcionales: `q` (texto dentro del nombre o del email, sin distinguir mayúsculas ni tildes) y `rol` (`lector`, `bibliotecario` o `admin`; otro valor da 400). Se combinan con AND.
 
 ### Préstamos — `/prestamos`
 
@@ -469,11 +491,12 @@ Reglas: `nombre` obligatorio (máx. 100 caracteres); `email` obligatorio, con fo
 | GET    | `/prestamos`                      | Lista los préstamos paginados, del más reciente al más viejo (con título y usuario) | —                  |
 | GET    | `/prestamos?activos=true`         | Lista solo los préstamos no devueltos                                               | —                  |
 | GET    | `/prestamos?cursor=...&limite=10` | Página siguiente (se combina con `activos`)                                         | —                  |
+| GET    | `/prestamos?libroId=3`            | Préstamos de un libro (bibliotecario/admin; también `usuarioId`)                    | —                  |
 | GET    | `/prestamos/:id`                  | Obtiene un préstamo                                                                 | —                  |
 | POST   | `/prestamos`                      | Presta un libro al usuario autenticado (descuenta 1 de stock)                       | `{ "libroId": 1 }` |
-| PATCH  | `/prestamos/:id/devolver`         | Marca tu préstamo como devuelto (suma 1 al stock)                                   | —                  |
+| PATCH  | `/prestamos/:id/devolver`         | Marca un préstamo como devuelto (bibliotecario/admin; suma 1 al stock)              | —                  |
 
-Reglas: todas las rutas requieren token. Para un lector, el usuario del préstamo se toma del token y no del body (bibliotecario y admin sí pueden enviar `usuarioId`), solo ve sus propios préstamos y no puede devolver: `PATCH /prestamos/:id/devolver` es de bibliotecario o admin. Un mismo usuario no puede tener dos préstamos activos del mismo libro (409 `PRESTAMO_DUPLICADO`, garantizado por un índice único parcial en la base). El libro y el usuario deben existir (si no, 404); si el libro no tiene stock responde 409; devolver un préstamo de otro usuario responde 403; devolver un préstamo ya devuelto responde 409. Prestar y devolver se hacen en una transacción (`BEGIN`/`COMMIT`, con `SELECT ... FOR UPDATE`), así el stock y el préstamo nunca quedan desincronizados aunque lleguen peticiones a la vez.
+Reglas: todas las rutas requieren token. Para un lector, el usuario del préstamo se toma del token y no del body (bibliotecario y admin sí pueden enviar `usuarioId`), solo ve sus propios préstamos y no puede devolver: `PATCH /prestamos/:id/devolver` es de bibliotecario o admin. Un mismo usuario no puede tener dos préstamos activos del mismo libro (409 `PRESTAMO_DUPLICADO`, garantizado por un índice único parcial en la base). El libro y el usuario deben existir (si no, 404); si el libro no tiene stock responde 409; que un lector intente devolver un préstamo, aunque sea suyo, responde 403; devolver un préstamo ya devuelto responde 409. Prestar y devolver se hacen en una transacción (`BEGIN`/`COMMIT`, con `SELECT ... FOR UPDATE`), así el stock y el préstamo nunca quedan desincronizados aunque lleguen peticiones a la vez.
 
 Ejemplo de respuesta de `POST /prestamos` (`201 Created`):
 
@@ -521,6 +544,8 @@ El historial de préstamos crece todos los días, así que se pagina con **curso
 - El cursor es **opaco**: hay que usarlo tal cual, sin construirlo ni interpretarlo. Su contenido puede cambiar (por ejemplo, si el orden pasa a ser por fecha).
 - No hay `total` ni `totalPaginas`: contar todo el historial en cada petición sería caro, y un historial no se navega saltando a "la página 7".
 - Un lector solo pagina sus propios préstamos; el filtro por usuario se aplica junto con el cursor.
+- `activos` solo admite `true` o `false`: `true` deja los préstamos sin devolver; `false` u omitido no filtra (no significa "solo devueltos"). Otro valor (`abc`, `1`) responde **400** `VALIDACION_FALLIDA`.
+- Filtros `usuarioId` y `libroId` (opcionales, se combinan entre sí y con `activos`). Bibliotecario y admin pueden usar ambos; un lector puede usar `libroId` (sobre sus propios préstamos) y `usuarioId` solo con su propio id: el de otro usuario responde **403** `PERMISO_DENEGADO`. Un id inválido responde **400** `VALIDACION_FALLIDA`.
 
 ### Auditoría — `/auditoria`
 
@@ -639,21 +664,21 @@ Internamente, los services lanzan `AppError(status, message, code)` ([src/utils/
 | `audit_log`      | Auditoría: quién hizo qué, cuándo y desde dónde; solo escritura (ver [Auditoría](#auditoría--auditoria))                                      |
 | `refresh_tokens` | Sesiones: huella SHA-256 del token, familia, vencimiento y marcas de uso/revocación (ver [Sesiones](#sesiones-access-token-y-refresh-token))  |
 
-El esquema se construye **solo con migraciones** ([db/migrations/](db/migrations/)): `000` es el esquema inicial y cada archivo posterior es un cambio (`001` rol, `002` índice compuesto `(usuario_id, id)` de préstamos, `003` índice único parcial que impide dos préstamos activos del mismo libro por usuario, `004` email único sin distinguir mayúsculas, `005` columna `updated_at` mantenida por trigger en autores/libros/usuarios, `006` `password` obligatoria, `007` tabla `refresh_tokens`, `008` tabla `audit_log`). Las migraciones 004 y 006 fallan con un mensaje claro si tu base ya tiene datos que las incumplen (emails repetidos por mayúsculas o usuarios sin contraseña): arréglalos a mano y vuelve a ejecutar. No hay un `schema.sql` aparte que pueda quedar desactualizado.
+El esquema se construye **solo con migraciones** ([db/migrations/](db/migrations/)): `000` es el esquema inicial y cada archivo posterior es un cambio (`001` rol, `002` índice compuesto `(usuario_id, id)` de préstamos, `003` índice único parcial que impide dos préstamos activos del mismo libro por usuario, `004` email único sin distinguir mayúsculas, `005` columna `updated_at` mantenida por trigger en autores/libros/usuarios, `006` `password` obligatoria, `007` tabla `refresh_tokens`, `008` tabla `audit_log`, `009` índice `(libro_id, id)` de préstamos para filtrar por libro, `010` extensión `unaccent` para buscar sin distinguir tildes). Las migraciones 004 y 006 fallan con un mensaje claro si tu base ya tiene datos que las incumplen (emails repetidos por mayúsculas o usuarios sin contraseña): arréglalos a mano y vuelve a ejecutar. No hay un `schema.sql` aparte que pueda quedar desactualizado.
 
 Cómo funciona el ejecutor ([src/migraciones/](src/migraciones/)):
 
 - Aplica en orden los archivos que faltan, cada uno dentro de una transacción junto con su registro en `schema_migrations`: o se aplica completo o no queda rastro.
 - Guarda una huella (SHA-256) de cada archivo. Si una migración ya aplicada se edita, se niega a continuar: el cambio va en una migración **nueva**.
 - Un bloqueo de PostgreSQL (`pg_advisory_lock`) evita que dos ejecuciones corran a la vez.
-- Para crear una migración nueva, agrega `db/migrations/009_descripcion.sql` con un número mayor al último. Si necesita `CREATE INDEX CONCURRENTLY` (no admite transacción), empieza el archivo con la línea `-- migrar:sin-transaccion`.
+- Para crear una migración nueva, agrega `db/migrations/011_descripcion.sql` con un número mayor al último. Si necesita `CREATE INDEX CONCURRENTLY` (no admite transacción), empieza el archivo con la línea `-- migrar:sin-transaccion`.
 
 ## Estructura del proyecto
 
 ```
 db/
   init-test.ts        # crea la base de prueba (DB_NAME de .env.test) y recrea sus tablas
-  migrations/         # el esquema, versionado: 000 inicial, 001 rol, 002 índice, 003 préstamo único, 004 email, 005 updated_at, 006 password, 007 refresh_tokens, 008 audit_log
+  migrations/         # el esquema, versionado: 000 inicial, 001 rol, 002 índice, 003 préstamo único, 004 email, 005 updated_at, 006 password, 007 refresh_tokens, 008 audit_log, 009 índice por libro, 010 unaccent
   scripts/            # seed-rendimiento.sql: datos de prueba para medir consultas
 docs/
   rbac-matriz-permisos.md  # matriz de permisos por rol y las decisiones detrás
@@ -691,7 +716,8 @@ src/
     express.d.ts      # añade req.user (id y rol) al Request de Express
   utils/              # código compartido
     AppError.ts       # error con status HTTP y code
-    paginacion.ts     # paginación por offset compartida por libros y usuarios
+    paginacion.ts     # paginación por offset compartida por libros, autores y usuarios
+    busqueda.ts       # patronContiene: escapa % y _ para los filtros ILIKE
     filas.ts          # primeraFila: una fila garantizada de un INSERT ... RETURNING
     transaccion.ts    # enTransaccion: BEGIN/COMMIT/ROLLBACK y liberar la conexión
     cookies.ts        # leerCookie: lee una cookie del header (sin cookie-parser)
@@ -726,9 +752,9 @@ Resumen de todo lo que ya tiene el proyecto, con el enlace a su explicación:
 | Configuración        | Todas las variables se validan al arrancar; la app no sube con una configuración inválida ([ver](#instalación))                                                                                                                |
 | Logs                 | pino en JSON, `X-Request-Id` en cada respuesta, `Authorization` y `password` ocultos ([ver](#logs-log_level-y-x-request-id))                                                                                                   |
 | Health y apagado     | `/health` y `/health/ready`, apagado ordenado con SIGTERM/SIGINT ([ver](#health-checks--health))                                                                                                                               |
-| Paginación           | Por offset en libros y usuarios, por cursor en préstamos ([ver](#paginación-de-get-libros))                                                                                                                                    |
+| Paginación           | Por offset en libros, autores y usuarios, por cursor en préstamos ([ver](#paginación-de-get-libros))                                                                                                                           |
 | Integridad de datos  | Transacciones con `SELECT ... FOR UPDATE` al prestar y devolver, `CHECK` de stock, índice único parcial de préstamo activo, email único sin distinguir mayúsculas, `password` obligatoria y `updated_at` mantenido por trigger |
-| Rendimiento          | Índices en las llaves foráneas e índice compuesto `(usuario_id, id)` para la paginación por cursor                                                                                                                             |
+| Rendimiento          | Índices en las llaves foráneas e índices compuestos `(usuario_id, id)` y `(libro_id, id)` para la paginación por cursor                                                                                                        |
 | Migraciones          | Esquema construido solo con migraciones versionadas; el ejecutor guarda la huella de cada archivo, usa un bloqueo y aplica cada una en su transacción ([ver](#base-de-datos))                                                  |
 | Acceso a datos       | SQL parametrizado a mano en los repositorios; Drizzle en las consultas simples de autores y libros ([ver](docs/evaluacion-orm.md))                                                                                             |
 | Pruebas              | `node:test` + Supertest contra una base aparte, incluida una prueba de concurrencia ([ver](#pruebas))                                                                                                                          |
@@ -749,7 +775,7 @@ Qué se aplicó en cada fase del proyecto y dónde verlo en este README.
 - **Contenedores:** Docker Compose para levantar la API y PostgreSQL ([ver](#ejecución-con-docker))
 - **Rate limiting:** límite en `/auth` y protección contra enumeración de usuarios ([ver](#rate-limiting))
 - **Roles y permisos:** RBAC con `lector`, `bibliotecario` y `admin` ([ver](#rutas-protegidas-y-roles-rbac))
-- **Paginación:** por offset en libros y usuarios, por cursor en préstamos ([ver](#paginación-de-get-libros))
+- **Paginación:** por offset en libros, autores y usuarios, por cursor en préstamos ([ver](#paginación-de-get-libros))
 - **Seguridad y operación:** helmet, CORS, logs con pino, health checks y apagado ordenado
 - **Calidad de código:** ESLint y Prettier
 

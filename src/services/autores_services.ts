@@ -3,9 +3,16 @@
 import * as repo from '../repositories/autores_repositories.js';
 import { AppError } from '../utils/AppError.js';
 import { validarId, parsear } from '../schemas/comunes.js';
-import { esquemaNombreAutor } from '../schemas/autores.js';
+import { esquemaNombreAutor, esquemaFiltroAutores } from '../schemas/autores.js';
+import { paginarOffset, type ParametrosPagina } from '../utils/paginacion.js';
 
-export const listar = () => repo.listar();
+// Paginado y con búsqueda por nombre (?q=). Antes devolvía un arreglo con todos los autores.
+export const listar = ({ q, pagina, limite }: ParametrosPagina & { q?: unknown } = {}) => {
+    const { q: nombre } = parsear(esquemaFiltroAutores, { q });
+    return paginarOffset({ pagina, limite }, (lim, offset) =>
+        repo.listar(nombre || undefined, lim, offset),
+    );
+};
 
 export const obtener = async (id: unknown) => {
     const autor = await repo.buscarPorId(validarId(id));

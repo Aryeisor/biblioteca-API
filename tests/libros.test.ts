@@ -258,3 +258,186 @@ describe('Libros: PUT y DELETE', () => {
         assert.equal(otraVez.status, 404);
     });
 });
+
+describe('Libros: filtros, búsqueda y orden', () => {
+    let cortazar: AutorApi;
+    let rayuela: Libro;
+    let bestiario: Libro;
+
+    before(async () => {
+        cortazar = await crearAutor(token, 'Julio Cortázar');
+        rayuela = await crearLibro(token, {
+            titulo: 'Rayuela',
+            autorId: cortazar.id,
+            stock: 0,
+            isbn: 'ISBN-RAY-1',
+        });
+        bestiario = await crearLibro(token, {
+            titulo: 'Bestiario',
+            autorId: cortazar.id,
+            stock: 2,
+            isbn: 'ISBN-BES-1',
+        });
+    });
+
+    const titulos = (res: { body: { data: { titulo: string }[] } }) =>
+        res.body.data.map((l) => l.titulo);
+
+    it('?autorId= trae solo los libros de ese autor', async () => {
+        const res = await api.get('/libros').query({ autorId: cortazar.id });
+        assert.equal(res.status, 200);
+        assert.deepEqual(titulos(res), ['Rayuela', 'Bestiario']);
+        assert.equal(res.body.paginacion.total, 2);
+    });
+
+    it('?q= busca en título, nombre del autor e ISBN, sin distinguir mayúsculas', async () => {
+        const porAutor = await api.get('/libros').query({ q: 'CORTÁZAR' });
+        assert.deepEqual(titulos(porAutor).sort(), ['Bestiario', 'Rayuela']);
+        const porTitulo = await api.get('/libros').query({ q: 'bestia' });
+        assert.deepEqual(titulos(porTitulo), ['Bestiario']);
+        const porIsbn = await api.get('/libros').query({ q: 'isbn-ray' });
+        assert.deepEqual(titulos(porIsbn), ['Rayuela']);
+    });
+
+    it('?isbn= busca dentro del ISBN', async () => {
+        const res = await api.get('/libros').query({ isbn: 'bes-1' });
+        assert.deepEqual(titulos(res), ['Bestiario']);
+    });
+
+    it('?disponible=true trae solo con stock y false solo sin stock', async () => {
+        const hay = await api.get('/libros').query({ autorId: cortazar.id, disponible: 'true' });
+        assert.deepEqual(titulos(hay), ['Bestiario']);
+        const agotados = await api
+            .get('/libros')
+            .query({ autorId: cortazar.id, disponible: 'false' });
+        assert.deepEqual(titulos(agotados), ['Rayuela']);
+    });
+
+    it('los filtros se combinan con AND y el total cuenta solo lo filtrado', async () => {
+        const res = await api
+            .get('/libros')
+            .query({ autorId: cortazar.id, q: 'rayuela', disponible: 'true' });
+        assert.deepEqual(res.body.data, []);
+        assert.equal(res.body.paginacion.total, 0);
+    });
+
+    it('?ordenar= y ?direccion= ordenan (con desempate por id)', async () => {
+        const base = { autorId: cortazar.id };
+        const porTituloDesc = await api
+            .get('/libros')
+            .query({ ...base, ordenar: 'titulo', direccion: 'desc' });
+        assert.deepEqual(titulos(porTituloDesc), ['Rayuela', 'Bestiario']);
+        const porTituloAsc = await api.get('/libros').query({ ...base, ordenar: 'titulo' });
+        assert.deepEqual(titulos(porTituloAsc), ['Bestiario', 'Rayuela']);
+        const porStockDesc = await api
+            .get('/libros')
+            .query({ ...base, ordenar: 'stock', direccion: 'desc' });
+        assert.deepEqual(titulos(porStockDesc), ['Bestiario', 'Rayuela']);
+        const porIdDesc = await api.get('/libros').query({ ...base, direccion: 'desc' });
+        assert.deepEqual(
+            porIdDesc.body.data.map((l: Libro) => l.id),
+            [bestiario.id, rayuela.id],
+        );
+    });
+
+    it('los comodines de LIKE se buscan como texto: ?titulo=% no devuelve todo', async () => {
+        for (const comodin of ['%', '_']) {
+            const res = await api.get('/libros').query({ titulo: comodin });
+            assert.equal(res.status, 200);
+            assert.deepEqual(res.body.data, []);
+        }
+    });
+
+    for (const query of [
+        { ordenar: 'password' },
+        { ordenar: 'id; DROP TABLE libros' },
+        { direccion: 'arriba' },
+        { disponible: 'quizas' },
+        { autorId: 'abc' },
+    ]) {
+        it(`rechaza ${JSON.stringify(query)} con 400 VALIDACION_FALLIDA`, async () => {
+            const res = await api.get('/libros').query(query);
+            assert.equal(res.status, 400);
+            assert.equal(res.body.code, 'VALIDACION_FALLIDA');
+        });
+    }
+
+    it('un filtro repetido (?q=a&q=b) da 400, no 500', async () => {
+        assert.equal((await api.get('/libros?q=a&q=b')).status, 400);
+        assert.equal((await api.get('/libros?isbn=a&isbn=b')).status, 400);
+    });
+});
+
+describe('Filtros: valores que la base no admite', () => {
+    for (const url of [
+        '/libros?autorId=99999999999',
+        '/libros/99999999999',
+        '/libros?q=%00',
+        '/libros?titulo=%00',
+        '/libros?isbn=%00',
+        '/autores?q=%00',
+        '/usuarios?q=%00',
+        '/prestamos?libroId=99999999999',
+        '/prestamos?usuarioId=99999999999',
+    ]) {
+        it(`GET ${url} da 400 VALIDACION_FALLIDA, no 500`, async () => {
+            const res = await api.get(url).set('Authorization', `Bearer ${token}`);
+            assert.equal(res.status, 400);
+            assert.equal(res.body.code, 'VALIDACION_FALLIDA');
+        });
+    }
+});
+
+describe('Libros: la búsqueda ignora tildes', () => {
+    let autorId: number;
+
+    before(async () => {
+        ({ id: autorId } = await crearAutor(token, 'Ramón Núñez'));
+        await crearLibro(token, { titulo: 'Árbol de la canción', autorId });
+    });
+
+    for (const query of [
+        { titulo: 'arbol de la cancion' },
+        { titulo: 'ÁRBOL' },
+        { titulo: 'cánción' },
+        { q: 'cancion' },
+        { q: 'ramon nunez' },
+    ]) {
+        it(`${JSON.stringify(query)} encuentra el libro`, async () => {
+            const res = await api.get('/libros').query(query);
+            assert.equal(res.status, 200);
+            assert.deepEqual(
+                res.body.data.map((l: Libro) => l.titulo),
+                ['Árbol de la canción'],
+            );
+            assert.equal(res.body.paginacion.total, 1);
+        });
+    }
+});
+
+describe('Parámetros vacíos en la query: equivalen a no enviarlos', () => {
+    for (const url of [
+        '/libros?q=&titulo=&isbn=&autorId=&disponible=&ordenar=&direccion=&pagina=&limite=',
+        '/autores?q=&pagina=&limite=',
+        '/usuarios?q=&rol=&pagina=&limite=',
+        '/prestamos?activos=&usuarioId=&libroId=&cursor=&limite=',
+        '/auditoria?accion=&actorId=&cursor=&limite=',
+    ]) {
+        it(`GET ${url} responde igual que sin parámetros`, async () => {
+            const auth = { Authorization: `Bearer ${token}` };
+            const sinParametros = await api.get(url.split('?')[0]!).set(auth);
+            const vacios = await api.get(url).set(auth);
+            assert.equal(vacios.status, 200);
+            assert.deepEqual(vacios.body, sinParametros.body);
+        });
+    }
+
+    it('un body con un id vacío sigue siendo un error', async () => {
+        const res = await api
+            .post('/libros')
+            .set('Authorization', `Bearer ${token}`)
+            .send({ titulo: 'Sin autor', autorId: '' });
+        assert.equal(res.status, 400);
+        assert.equal(res.body.errores[0].campo, 'autorId');
+    });
+});

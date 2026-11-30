@@ -1,6 +1,6 @@
 import { AppError } from '../utils/AppError.js';
 import { validarId, parsear } from '../schemas/comunes.js';
-import { esquemaLimitePrestamos } from '../schemas/prestamos.js';
+import { esquemaFiltroPrestamos, esquemaLimitePrestamos } from '../schemas/prestamos.js';
 import { decodificarCursor, paginarPorCursor } from '../utils/cursor.js';
 import pool from '../config/db.js';
 import * as librosrepo from '../repositories/libros_repositories.js';
@@ -41,21 +41,33 @@ export const prestar = async (
     }
 };
 
-type FiltroPrestamos = { activos?: unknown; cursor?: unknown; limite?: unknown };
+type FiltroPrestamos = {
+    activos?: unknown;
+    usuarioId?: unknown;
+    libroId?: unknown;
+    cursor?: unknown;
+    limite?: unknown;
+};
 
 export const listar = async (
-    { activos, cursor, limite }: FiltroPrestamos = {},
+    { activos, usuarioId, libroId, cursor, limite }: FiltroPrestamos = {},
     user: UsuarioAutenticado,
 ) => {
     const limiteNum = parsear(esquemaLimitePrestamos, limite, 'limite');
     const cursorId = decodificarCursor(cursor);
+    const filtro = parsear(esquemaFiltroPrestamos, { activos, usuarioId, libroId });
 
-    const filas = await repo.listar(
-        activos === 'true',
-        user.rol === 'lector' ? user.id : null,
+    // El lector solo ve lo suyo: pedir los préstamos de otro usuario es un 403, no un resultado vacío.
+    if (user.rol === 'lector' && filtro.usuarioId !== undefined && filtro.usuarioId !== user.id)
+        throw new AppError(403, 'Solo puedes ver tus propios préstamos', 'PERMISO_DENEGADO');
+
+    const filas = await repo.listar({
+        soloActivos: filtro.activos === true,
+        usuarioId: user.rol === 'lector' ? user.id : (filtro.usuarioId ?? null),
+        libroId: filtro.libroId ?? null,
         cursorId,
-        limiteNum,
-    );
+        limite: limiteNum,
+    });
 
     return paginarPorCursor(filas, limiteNum);
 };

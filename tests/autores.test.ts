@@ -54,7 +54,7 @@ describe('Autores', () => {
         const b = await crearAutor(token, 'Beto');
         const lista = await api.get('/autores');
         assert.equal(lista.status, 200);
-        const ids: number[] = lista.body.map((x: { id: number }) => x.id);
+        const ids: number[] = lista.body.data.map((x: { id: number }) => x.id);
         assert.deepEqual(
             ids,
             [...ids].sort((x, y) => x - y),
@@ -99,5 +99,65 @@ describe('Autores', () => {
             .set('Authorization', `Bearer ${tokenAdmin}`);
         assert.equal(res.status, 409);
         assert.equal(res.body.code, 'REGISTRO_RELACIONADO');
+    });
+});
+
+describe('Autores: búsqueda y paginación', () => {
+    it('GET /autores devuelve { data, paginacion } y no expone total en las filas', async () => {
+        const res = await api.get('/autores');
+        assert.equal(res.status, 200);
+        assert.ok(Array.isArray(res.body.data));
+        assert.ok(res.body.data.every((a: object) => !('total' in a)));
+        assert.equal(res.body.paginacion.pagina, 1);
+        assert.equal(res.body.paginacion.limite, 20);
+    });
+
+    it('?q= busca en el nombre sin distinguir mayúsculas y pagina con el total del filtro', async () => {
+        await crearAutor(token, 'Zzyzx Uno');
+        await crearAutor(token, 'zzyzx dos');
+        await crearAutor(token, 'Otro Nombre');
+        const todos = await api.get('/autores').query({ q: 'ZZYZX' });
+        assert.equal(todos.status, 200);
+        assert.deepEqual(todos.body.data.map((a: { nombre: string }) => a.nombre).sort(), [
+            'Zzyzx Uno',
+            'zzyzx dos',
+        ]);
+        assert.equal(todos.body.paginacion.total, 2);
+
+        const pagina2 = await api.get('/autores').query({ q: 'zzyzx', limite: 1, pagina: 2 });
+        assert.equal(pagina2.body.data.length, 1);
+        assert.deepEqual(pagina2.body.paginacion, {
+            pagina: 2,
+            limite: 1,
+            total: 2,
+            totalPaginas: 2,
+        });
+    });
+
+    it('los comodines de LIKE se buscan como texto: ?q=% no devuelve todo', async () => {
+        const res = await api.get('/autores').query({ q: '%' });
+        assert.equal(res.status, 200);
+        assert.deepEqual(res.body.data, []);
+        assert.equal(res.body.paginacion.total, 0);
+    });
+
+    it('?q= repetido (arreglo) da 400 y limite fuera de rango da 400', async () => {
+        assert.equal((await api.get('/autores?q=a&q=b')).status, 400);
+        assert.equal((await api.get('/autores').query({ limite: 5000 })).status, 400);
+    });
+});
+
+describe('Autores: la búsqueda ignora tildes', () => {
+    it('?q= encuentra el nombre con o sin tildes y conserva el nombre original', async () => {
+        await crearAutor(token, 'Wálter Ibáñez');
+        for (const q of ['walter ibanez', 'IBÁÑEZ', 'wàlter']) {
+            const res = await api.get('/autores').query({ q });
+            assert.equal(res.status, 200);
+            assert.deepEqual(
+                res.body.data.map((a: { nombre: string }) => a.nombre),
+                ['Wálter Ibáñez'],
+                q,
+            );
+        }
     });
 });

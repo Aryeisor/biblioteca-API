@@ -272,3 +272,61 @@ describe('Contrato para el frontend', () => {
         }
     });
 });
+
+describe('Usuarios: filtros', () => {
+    it('?q= busca en nombre o email sin distinguir mayúsculas', async () => {
+        const res = await api.get('/usuarios').query({ q: 'BIBLIO' }).set(bearer(biblio));
+        assert.equal(res.status, 200);
+        const ids = res.body.data.map((u: { id: number }) => u.id);
+        assert.ok(ids.includes(biblio.id));
+        assert.ok(
+            res.body.data.every((u: { nombre: string; email: string }) =>
+                /biblio/i.test(`${u.nombre} ${u.email}`),
+            ),
+        );
+        assert.equal(res.body.paginacion.total, res.body.data.length);
+    });
+
+    it('?rol= trae solo ese rol', async () => {
+        const res = await api.get('/usuarios').query({ rol: 'admin' }).set(bearer(biblio));
+        assert.equal(res.status, 200);
+        assert.ok(res.body.data.map((u: { id: number }) => u.id).includes(admin.id));
+        assert.ok(res.body.data.every((u: { rol: string }) => u.rol === 'admin'));
+    });
+
+    it('?q= y ?rol= se combinan: un lector no aparece al filtrar por admin', async () => {
+        const res = await api
+            .get('/usuarios')
+            .query({ q: 'ana@', rol: 'admin' })
+            .set(bearer(biblio));
+        assert.deepEqual(res.body.data, []);
+    });
+
+    it('los comodines de LIKE se buscan como texto: ?q=% no devuelve todo', async () => {
+        const res = await api.get('/usuarios').query({ q: '%' }).set(bearer(biblio));
+        assert.equal(res.status, 200);
+        assert.deepEqual(res.body.data, []);
+    });
+
+    it('un rol inexistente o un ?q= repetido dan 400', async () => {
+        const rol = await api.get('/usuarios').query({ rol: 'superman' }).set(bearer(biblio));
+        assert.equal(rol.status, 400);
+        const repetido = await api.get('/usuarios?q=a&q=b').set(bearer(biblio));
+        assert.equal(repetido.status, 400);
+    });
+});
+
+describe('Usuarios: la búsqueda ignora tildes', () => {
+    it('?q= encuentra el nombre con o sin tildes', async () => {
+        const angela = await crearUsuarioConToken('Ángela Muñoz', 'amz@correo.com');
+        for (const q of ['angela munoz', 'ángela', 'MUÑOZ']) {
+            const res = await api.get('/usuarios').query({ q }).set(bearer(biblio));
+            assert.equal(res.status, 200);
+            assert.deepEqual(
+                res.body.data.map((u: { id: number }) => u.id),
+                [angela.id],
+                q,
+            );
+        }
+    });
+});

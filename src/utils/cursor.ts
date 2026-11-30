@@ -7,7 +7,7 @@ export const codificarCursor = (id: number): string =>
     Buffer.from(JSON.stringify({ id })).toString('base64url');
 
 export const decodificarCursor = (cursor: unknown): number | null => {
-    if (cursor === undefined) return null;
+    if (cursor === undefined || cursor === '') return null; // vacío = primera página
     try {
         if (typeof cursor !== 'string') throw new Error('el cursor no es texto');
         // JSON.parse devuelve any: el esquema comprueba que sea {id: entero >= 1}

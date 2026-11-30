@@ -1,14 +1,25 @@
 import { AppError } from '../utils/AppError.js';
 import { validarId, parsear } from '../schemas/comunes.js';
-import { esquemaActualizarUsuario, esquemaRol } from '../schemas/usuarios.js';
+import {
+    esquemaActualizarUsuario,
+    esquemaFiltroUsuarios,
+    esquemaRol,
+} from '../schemas/usuarios.js';
 import { paginarOffset, type ParametrosPagina } from '../utils/paginacion.js';
 import * as repo from '../repositories/usuarios_repositories.js';
 import type { ContextoAuditoria, UsuarioAutenticado } from '../types/dominio.js';
 import { enTransaccion } from '../utils/transaccion.js';
 import { registrarEn } from './auditoria_services.js';
 
-export const listar = ({ pagina, limite }: ParametrosPagina = {}) =>
-    paginarOffset({ pagina, limite }, repo.listar);
+export const listar = ({
+    q,
+    rol,
+    pagina,
+    limite,
+}: ParametrosPagina & { q?: unknown; rol?: unknown } = {}) => {
+    const filtro = parsear(esquemaFiltroUsuarios, { q, rol });
+    return paginarOffset({ pagina, limite }, (lim, offset) => repo.listar(filtro, lim, offset));
+};
 
 export const obtener = async (id: unknown, user: UsuarioAutenticado) => {
     const usuarioId = validarId(id);

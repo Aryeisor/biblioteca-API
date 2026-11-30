@@ -156,7 +156,7 @@ describe('Préstamos', () => {
     });
 
     it('prestar el mismo libro dos veces da 409 PRESTAMO_DUPLICADO y el stock baja solo 1', async () => {
-        const autor = await api.get('/autores').then((r) => r.body[0]);
+        const autor = await api.get('/autores').then((r) => r.body.data[0]);
         const repetido = await crearLibro(biblio.token, {
             titulo: 'Otras inquisiciones',
             autorId: autor.id,
@@ -172,7 +172,7 @@ describe('Préstamos', () => {
     });
 
     it('concurrencia: el mismo préstamo dos veces en paralelo da un 201 y un 409 PRESTAMO_DUPLICADO', async () => {
-        const autor = await api.get('/autores').then((r) => r.body[0]);
+        const autor = await api.get('/autores').then((r) => r.body.data[0]);
         // stock 3: que el 409 solo pueda venir del índice único, no de la falta de stock
         const paralelo = await crearLibro(biblio.token, {
             titulo: 'Discusión',
@@ -190,7 +190,7 @@ describe('Préstamos', () => {
     });
 
     it('concurrencia: con stock 1, dos préstamos en paralelo dan un 201 y un 409', async () => {
-        const autor = await api.get('/autores').then((r) => r.body[0]);
+        const autor = await api.get('/autores').then((r) => r.body.data[0]);
         const unico = await crearLibro(biblio.token, {
             titulo: 'El jardín de senderos',
             autorId: autor.id,
@@ -241,7 +241,7 @@ describe('Préstamos: paginación con cursor', () => {
         ).rows.map((r) => r.id);
 
     before(async () => {
-        const autor = await api.get('/autores').then((r) => r.body[0]);
+        const autor = await api.get('/autores').then((r) => r.body.data[0]);
         const usuarios = [ana, beto, ana, ana, beto, ana, beto, ana];
         for (const [i, u] of usuarios.entries()) {
             // un libro por préstamo: uq_prestamo_activo no deja repetir un préstamo activo de la misma pareja
@@ -283,7 +283,6 @@ describe('Préstamos: paginación con cursor', () => {
 
     const invalidos = [
         'abc',
-        '',
         Buffer.from('{"id":"x"}').toString('base64url'),
         Buffer.from('{"id":-1}').toString('base64url'),
     ];
@@ -299,4 +298,100 @@ describe('Préstamos: paginación con cursor', () => {
         const res = await api.get('/prestamos').query({ limite: 5000 }).set(bearer(biblio));
         assert.equal(res.status, 400);
     });
+});
+
+describe('Préstamos: filtros por usuario y libro', () => {
+    let libroFiltro: Libro;
+    let deAna: number;
+    let deBeto: number;
+
+    before(async () => {
+        const autor = await crearAutor(biblio.token, 'Autor de filtros');
+        libroFiltro = await crearLibro(biblio.token, {
+            titulo: 'Libro de filtros',
+            autorId: autor.id,
+            stock: 5,
+        });
+        deAna = (
+            await api
+                .post('/prestamos')
+                .set(bearer(ana))
+                .send({ libroId: libroFiltro.id })
+                .expect(201)
+        ).body.id;
+        deBeto = (
+            await api
+                .post('/prestamos')
+                .set(bearer(beto))
+                .send({ libroId: libroFiltro.id })
+                .expect(201)
+        ).body.id;
+    });
+
+    const ids = (res: { body: { data: PrestamoApi[] } }) => res.body.data.map((p) => p.id);
+
+    it('el bibliotecario filtra por libroId', async () => {
+        const res = await api
+            .get('/prestamos')
+            .query({ libroId: libroFiltro.id })
+            .set(bearer(biblio));
+        assert.equal(res.status, 200);
+        assert.deepEqual(ids(res), [deBeto, deAna]);
+    });
+
+    it('el bibliotecario combina libroId y usuarioId', async () => {
+        const res = await api
+            .get('/prestamos')
+            .query({ libroId: libroFiltro.id, usuarioId: ana.id })
+            .set(bearer(biblio));
+        assert.deepEqual(ids(res), [deAna]);
+    });
+
+    it('el lector con libroId ve solo sus préstamos de ese libro', async () => {
+        const res = await api.get('/prestamos').query({ libroId: libroFiltro.id }).set(bearer(ana));
+        assert.deepEqual(ids(res), [deAna]);
+    });
+
+    it('el lector puede pedir su propio usuarioId pero el de otro da 403 PERMISO_DENEGADO', async () => {
+        const propio = await api.get('/prestamos').query({ usuarioId: ana.id }).set(bearer(ana));
+        assert.equal(propio.status, 200);
+        const ajeno = await api.get('/prestamos').query({ usuarioId: beto.id }).set(bearer(ana));
+        assert.equal(ajeno.status, 403);
+        assert.equal(ajeno.body.code, 'PERMISO_DENEGADO');
+    });
+
+    it('un libroId o usuarioId inválido da 400 VALIDACION_FALLIDA', async () => {
+        const res = await api.get('/prestamos').query({ libroId: 'abc' }).set(bearer(biblio));
+        assert.equal(res.status, 400);
+        assert.equal(res.body.code, 'VALIDACION_FALLIDA');
+        assert.equal(
+            (await api.get('/prestamos').query({ usuarioId: 0 }).set(bearer(biblio))).status,
+            400,
+        );
+    });
+});
+
+describe('Préstamos: validación de ?activos=', () => {
+    const pedir = (query: string) => api.get(`/prestamos${query}`).set(bearer(biblio));
+
+    it('activos=false no filtra: responde igual que sin el parámetro', async () => {
+        const sinFiltro = await pedir('');
+        const conFalse = await pedir('?activos=false');
+        assert.equal(conFalse.status, 200);
+        assert.deepEqual(conFalse.body, sinFiltro.body);
+    });
+
+    for (const query of [
+        '?activos=abc',
+        '?activos=1',
+        '?activos=TRUE',
+        '?activos=true&activos=false',
+    ]) {
+        it(`${query} da 400 VALIDACION_FALLIDA`, async () => {
+            const res = await pedir(query);
+            assert.equal(res.status, 400);
+            assert.equal(res.body.code, 'VALIDACION_FALLIDA');
+            assert.equal(res.body.errores[0].campo, 'activos');
+        });
+    }
 });

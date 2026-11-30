@@ -7,17 +7,26 @@ import type {
     UsuarioConRol,
     Rol,
 } from '../types/dominio.js';
+import type { FiltroUsuarios } from '../schemas/usuarios.js';
+import { patronContiene } from '../utils/busqueda.js';
 import { primeraFila } from '../utils/filas.js';
 
 // COUNT(*) OVER(): total de usuarios antes del LIMIT, repetido en cada fila. limite null = LIMIT ALL.
+// Filtros opcionales: q (nombre o email, sin distinguir mayúsculas ni tildes) y rol exacto. NULL = sin filtro.
 export const listar = async (
+    { q, rol }: FiltroUsuarios,
     limite: number | null = null,
     offset = 0,
 ): Promise<FilaConTotal<Usuario>[]> => {
     const { rows } = await pool.query<FilaConTotal<Usuario>>(
         `SELECT id, nombre, email, rol, created_at, COUNT(*) OVER() AS total
-     FROM usuarios ORDER BY id LIMIT $1 OFFSET $2`,
-        [limite, offset],
+     FROM usuarios
+     WHERE ($3::text IS NULL
+            OR unaccent(nombre) ILIKE unaccent($3)
+            OR unaccent(email) ILIKE unaccent($3))
+       AND ($4::text IS NULL OR rol::text = $4)
+     ORDER BY id LIMIT $1 OFFSET $2`,
+        [limite, offset, q ? patronContiene(q) : null, rol ?? null],
     );
     return rows;
 };

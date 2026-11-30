@@ -1,16 +1,37 @@
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { db } from '../orm/cliente.js';
 import { autores } from '../orm/esquema.js';
-import type { Autor } from '../types/dominio.js';
+import type { Autor, FilaConTotal } from '../types/dominio.js';
+import { patronContiene } from '../utils/busqueda.js';
 import { primeraFila } from '../utils/filas.js';
 
 // Solo acceso a datos, nada de reglas de negocio.
 // Experimento PR 6: este repositorio usa Drizzle; los demás siguen con SQL a mano.
-// Las firmas exportadas son idénticas a las de la versión con pg: servicios y tests no cambian.
+// En el experimento las firmas eran idénticas a las de la versión con pg; después `listar` cambió para
+// filtrar y paginar.
 // Los tipos de retorno (Autor) comprueban que lo inferido desde el esquema coincide con el tipo del dominio.
 
-export const listar = async (): Promise<Autor[]> => {
-    return db.select().from(autores).orderBy(asc(autores.id));
+// count(*) over(): total de autores que cumplen el filtro ANTES del limit, repetido en cada fila
+// (lo lee paginarOffset). q undefined = sin filtro. pg devuelve el bigint como string.
+export const listar = async (
+    q: string | undefined,
+    limite: number,
+    offset: number,
+): Promise<FilaConTotal<Autor>[]> => {
+    return db
+        .select({
+            id: autores.id,
+            nombre: autores.nombre,
+            created_at: autores.created_at,
+            total: sql<string>`count(*) over()`,
+        })
+        .from(autores)
+        .where(
+            q ? sql`unaccent(${autores.nombre}) ilike unaccent(${patronContiene(q)})` : undefined,
+        )
+        .orderBy(asc(autores.id))
+        .limit(limite)
+        .offset(offset);
 };
 
 // La desestructuración da "Autor | undefined" (noUncheckedIndexedAccess): el servicio decide si es un 404
