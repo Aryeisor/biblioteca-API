@@ -102,6 +102,8 @@ export type Prestamo = {
     id: number;
     fecha_prestamo: Date;
     fecha_devolucion: Date | null; // null = aún no devuelto
+    fecha_vencimiento: Date; // fecha límite para devolver
+    vencido: boolean; // sin devolver y con la fecha límite ya pasada
     libro_id: number;
     libro: string; // título (JOIN)
     usuario_id: number;

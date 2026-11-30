@@ -84,11 +84,18 @@ const validarLogLevel = (valor = 'info'): NivelLog => {
     return valor;
 };
 
-// REFRESH_TOKEN_DIAS es opcional: cuánto dura una sesión sin volver a pedir la contraseña
-const validarRefreshDias = (valor = '7'): number => {
+// Entero opcional dentro de un rango, con valor por defecto
+const validarEntero = (
+    valor: string | undefined,
+    nombre: string,
+    porDefecto: number,
+    min: number,
+    max: number,
+): number => {
+    if (valor === undefined) return porDefecto;
     const n = Number(valor);
-    if (valor.trim() === '' || !Number.isInteger(n) || n < 1 || n > 90) {
-        log.fatal(`REFRESH_TOKEN_DIAS invalido: "${valor}" (debe ser un entero entre 1 y 90)`);
+    if (valor.trim() === '' || !Number.isInteger(n) || n < min || n > max) {
+        log.fatal(`${nombre} invalido: "${valor}" (debe ser un entero entre ${min} y ${max})`);
         process.exit(1);
     }
     return n;
@@ -126,7 +133,17 @@ const validarDuracion = (valor: string, nombre: string): Duracion => {
 export const config = {
     jwtSecret,
     jwtExpiresIn: validarDuracion(jwtExpiresIn, 'JWT_EXPIRES_IN'),
-    refreshTokenDias: validarRefreshDias(process.env.REFRESH_TOKEN_DIAS),
+    // Opcional: cuánto dura una sesión sin volver a pedir la contraseña
+    refreshTokenDias: validarEntero(process.env.REFRESH_TOKEN_DIAS, 'REFRESH_TOKEN_DIAS', 7, 1, 90),
+    // Política de préstamos (opcionales): plazo para devolver y máximo de préstamos activos por usuario
+    prestamoDias: validarEntero(process.env.PRESTAMO_DIAS, 'PRESTAMO_DIAS', 14, 1, 365),
+    prestamosMaxActivos: validarEntero(
+        process.env.PRESTAMOS_MAX_ACTIVOS,
+        'PRESTAMOS_MAX_ACTIVOS',
+        3,
+        1,
+        100,
+    ),
     port: validarPort(port, 'PORT'),
     trustProxy: validarTrustProxy(process.env.TRUST_PROXY),
     corsOrigins: parsearOrigins(process.env.CORS_ORIGINS),

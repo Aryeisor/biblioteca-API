@@ -95,6 +95,18 @@ export const cambiarRol = async (
     return rows[0];
 };
 
+// Bloquea la fila del usuario hasta el final de la transacción. Es el "turno" para prestar: dos préstamos
+// del mismo usuario en paralelo se ponen en fila, y el segundo cuenta sus activos DESPUÉS de que el primero
+// termine (sin esto los dos contarían 2 y pasarían de 3). NO KEY UPDATE: no estorba al INSERT de prestamos,
+// que toma un bloqueo de llave foránea sobre esta misma fila.
+export const bloquearParaPrestar = async (client: PoolClient, id: number): Promise<boolean> => {
+    const { rowCount } = await client.query(
+        'SELECT id FROM usuarios WHERE id = $1 FOR NO KEY UPDATE',
+        [id],
+    );
+    return (rowCount ?? 0) > 0;
+};
+
 // El refresh vuelve a leer el rol: un cambio de rol se aplica en el siguiente refresh, no al vencer la sesión
 export const buscarRolPorId = async (
     client: PoolClient,

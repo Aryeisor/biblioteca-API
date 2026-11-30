@@ -2,6 +2,7 @@ import { beforeEach } from 'node:test';
 import request from 'supertest';
 import app from '../src/app.js';
 import pool from '../src/config/db.js';
+import { config } from '../src/config/env.js';
 import { reiniciarLimites } from '../src/middlewares/rateLimit.js';
 import type { Libro, Rol } from '../src/types/dominio.js';
 
@@ -16,6 +17,10 @@ beforeEach(reiniciarLimites);
 if (!process.env.DB_NAME?.endsWith('_test')) {
     throw new Error(`DB_NAME debe terminar en "_test" (valor actual: "${process.env.DB_NAME}")`);
 }
+
+// Los tests prestan muchos libros al mismo usuario: el tope real (PRESTAMOS_MAX_ACTIVOS, 3 por defecto) los
+// frenaría. Se sube aquí para todos; los tests del límite lo bajan y lo restauran (ver prestamos.test.ts).
+config.prestamosMaxActivos = 100;
 
 export const api = request(app);
 

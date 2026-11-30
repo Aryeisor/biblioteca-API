@@ -4,7 +4,8 @@ import type { Id, Prestamo, PrestamoBloqueado } from '../types/dominio.js';
 import { primeraFila } from '../utils/filas.js';
 
 const SELECT_BASE = `
-  SELECT p.id, p.fecha_prestamo, p.fecha_devolucion,
+  SELECT p.id, p.fecha_prestamo, p.fecha_devolucion, p.fecha_vencimiento,
+         (p.fecha_devolucion IS NULL AND p.fecha_vencimiento < NOW()) AS vencido,
          p.libro_id, l.titulo AS libro,
          p.usuario_id, u.nombre AS usuario
   FROM prestamos p
@@ -14,6 +15,7 @@ const SELECT_BASE = `
 
 type FiltroPrestamos = {
     soloActivos: boolean;
+    soloVencidos: boolean; // activos con la fecha límite pasada
     usuarioId: number | null; // null = todos los usuarios
     libroId: number | null; // null = todos los libros
     cursorId: number | null; // null = primera página
@@ -25,6 +27,7 @@ type FiltroPrestamos = {
 // Pide limite + 1 filas: si llega la extra, el servicio sabe que hay otra página sin hacer un COUNT.
 export const listar = async ({
     soloActivos,
+    soloVencidos,
     usuarioId,
     libroId,
     cursorId,
@@ -34,6 +37,8 @@ export const listar = async ({
     const condiciones: string[] = [];
     const params: unknown[] = [];
     if (soloActivos) condiciones.push('p.fecha_devolucion IS NULL');
+    if (soloVencidos)
+        condiciones.push('p.fecha_devolucion IS NULL AND p.fecha_vencimiento < NOW()');
     if (usuarioId !== null) {
         params.push(usuarioId);
         condiciones.push(`p.usuario_id = $${params.length}`);
@@ -64,17 +69,35 @@ export const buscarPorId = async (id: number): Promise<Prestamo | undefined> => 
     return rows[0];
 };
 
+// dias: plazo para devolver (PRESTAMO_DIAS). NOW() vale lo mismo en toda la transacción, así que
+// fecha_prestamo (su DEFAULT) y fecha_vencimiento parten del mismo instante.
 export const crear = async (
     client: PoolClient,
     libroId: number,
     usuarioId: number,
+    dias: number,
 ): Promise<Id> => {
     const { rows } = await client.query<Id>(
-        `INSERT INTO prestamos (libro_id, usuario_id)
-     VALUES ($1, $2) RETURNING id`,
-        [libroId, usuarioId],
+        `INSERT INTO prestamos (libro_id, usuario_id, fecha_vencimiento)
+     VALUES ($1, $2, NOW() + make_interval(days => $3::int)) RETURNING id`,
+        [libroId, usuarioId, dias],
     );
     return primeraFila(rows, 'INSERT prestamos');
+};
+
+// Préstamos sin devolver de un usuario y si uno de ellos es de ese libro.
+// Usa el índice (usuario_id, id) de la migración 002.
+export const resumenActivos = async (
+    client: PoolClient,
+    usuarioId: number,
+    libroId: number,
+): Promise<{ total: number; tieneElLibro: boolean }> => {
+    const { rows } = await client.query<{ total: number; tieneElLibro: boolean }>(
+        `SELECT COUNT(*)::int AS total, COALESCE(BOOL_OR(libro_id = $2), false) AS "tieneElLibro"
+     FROM prestamos WHERE usuario_id = $1 AND fecha_devolucion IS NULL`,
+        [usuarioId, libroId],
+    );
+    return primeraFila(rows, 'COUNT prestamos');
 };
 
 export const bloquearPorId = async (

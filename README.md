@@ -69,6 +69,10 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
 
    # Días que dura una sesión sin volver a pedir la contraseña (entero entre 1 y 90)
    REFRESH_TOKEN_DIAS=7
+
+   # Política de préstamos: días para devolver (1 a 365) y máximo de préstamos activos por usuario (1 a 100)
+   PRESTAMO_DIAS=14
+   PRESTAMOS_MAX_ACTIVOS=3
    ```
 
    Para generar un `JWT_SECRET` seguro:
@@ -81,13 +85,14 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
 
    Al arrancar, `src/config/env.ts` valida la configuración y la app se detiene con un mensaje claro si algo está mal:
 
-   - Todas las variables de arriba son obligatorias, salvo `TRUST_PROXY`, `CORS_ORIGINS`, `LOG_LEVEL`, `REDIS_URL` y `REFRESH_TOKEN_DIAS`; si falta alguna, indica cuáles.
+   - Todas las variables de arriba son obligatorias, salvo `TRUST_PROXY`, `CORS_ORIGINS`, `LOG_LEVEL`, `REDIS_URL`, `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS` y `PRESTAMOS_MAX_ACTIVOS`; si falta alguna, indica cuáles.
    - `PORT` y `DB_PORT` deben ser enteros entre 1 y 65535.
    - `JWT_SECRET` debe tener al menos 32 caracteres.
    - `TRUST_PROXY` es opcional (por defecto `0`) y debe ser un entero ≥ 0. Ver [IP real detrás de un proxy](#ip-real-detrás-de-un-proxy-trust_proxy).
    - `CORS_ORIGINS` es opcional (por defecto ninguno). Ver [CORS y headers de seguridad](#cors-y-headers-de-seguridad-cors_origins).
    - `LOG_LEVEL` es opcional (por defecto `info`) y debe ser uno de los niveles de arriba. Ver [Logs](#logs-log_level-y-x-request-id).
    - `REFRESH_TOKEN_DIAS` es opcional (por defecto `7`) y debe ser un entero entre 1 y 90. Ver [Sesiones](#sesiones-access-token-y-refresh-token).
+   - `PRESTAMO_DIAS` (por defecto `14`) y `PRESTAMOS_MAX_ACTIVOS` (por defecto `3`) son opcionales. Ver [Préstamos](#préstamos--prestamos).
    - `REDIS_URL` es opcional y, si se define, debe ser una URL `redis://` o `rediss://`. Ver [Rate limiting](#rate-limiting).
 
 4. Crear la base de datos en PostgreSQL (desde psql o pgAdmin):
@@ -126,7 +131,7 @@ Levanta la API, un PostgreSQL 17 y un Redis 7 en contenedores, sin instalar Node
 
 Requisito: [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 
-1. Copiar `.env.example` a `.env` y completar los datos (el mismo archivo de la [instalación](#instalación)). Compose usa `DB_USER`, `DB_PASSWORD` y `DB_NAME` para crear la base del contenedor, y `PORT`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `REFRESH_TOKEN_DIAS`, `CORS_ORIGINS`, `TRUST_PROXY` y `LOG_LEVEL` para la API (los tres últimos tienen valor por defecto si no están en el `.env`).
+1. Copiar `.env.example` a `.env` y completar los datos (el mismo archivo de la [instalación](#instalación)). Compose usa `DB_USER`, `DB_PASSWORD` y `DB_NAME` para crear la base del contenedor, y `PORT`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS`, `PRESTAMOS_MAX_ACTIVOS`, `CORS_ORIGINS`, `TRUST_PROXY` y `LOG_LEVEL` para la API (los que son opcionales tienen valor por defecto si no están en el `.env`).
 
 2. Construir y levantar los contenedores:
 
@@ -211,9 +216,10 @@ Los tests cubren:
 - **Libros**: rutas públicas y protegidas, autor inexistente, stock negativo, ISBN repetido, JSON mal formado (400), `PATCH /libros/:id/stock`, filtros (`q`, `titulo`, `isbn`, `autorId`, `disponible`), orden con lista cerrada, comodines `%`/`_` como texto, valores inválidos (400), parámetros vacíos de los listados (equivalen a omitirlos) y paginación (páginas distintas, total con filtro, límite inválido y página fuera de rango).
 - **Usuarios**: todas las rutas requieren token, nunca se devuelve el password, y `PUT`/`DELETE` sobre otro usuario responden 403; paginación por offset (páginas distintas, página fuera de rango con el total real y parámetros inválidos) y filtros `q` y `rol`.
 - **Contrato para el frontend**: `GET /auth/me` (401 sin token; devuelve el usuario con `rol` y sin password), las respuestas de usuarios incluyen `rol`, y los errores `VALIDACION_FALLIDA` traen `errores` con `campo` nunca vacío.
-- **Préstamos**: el usuario se toma del token, el stock baja al prestar y sube al devolver, sin stock responde 409, un préstamo solo se puede devolver una vez (409 y el stock no vuelve a subir) y solo bibliotecario o admin pueden devolver (un lector recibe 403); paginación con cursor (recorrer todas las páginas sin repetidos ni faltantes, combinada con `activos=true` y con el filtro del lector, cursor inválido) y filtros `libroId`/`usuarioId` (incluido el 403 de un lector que pide otro usuario), y validación de `activos`.
+- **Préstamos**: el usuario se toma del token, fecha de vencimiento y marca `vencido`, `?vencidos=true`, máximo de préstamos activos (409 `LIMITE_PRESTAMOS`, también con 4 peticiones en paralelo), el stock baja al prestar y sube al devolver, sin stock responde 409, un préstamo solo se puede devolver una vez (409 y el stock no vuelve a subir) y solo bibliotecario o admin pueden devolver (un lector recibe 403); paginación con cursor (recorrer todas las páginas sin repetidos ni faltantes, combinada con `activos=true` y con el filtro del lector, cursor inválido) y filtros `libroId`/`usuarioId` (incluido el 403 de un lector que pide otro usuario), y validación de `activos`.
 - **Concurrencia**: con un libro de stock 1, dos préstamos simultáneos de usuarios distintos no pueden ocurrir a la vez: uno responde 201, el otro 409 y el stock queda en 0.
 - **Roles (RBAC)**: cada endpoint rechaza con 403 `PERMISO_DENEGADO` a los roles que no le corresponden; un lector no puede devolver préstamos ni listar usuarios; un admin no puede quitarse el rol ni borrarse a sí mismo; el `rol` enviado en `POST /auth/registrar` se ignora.
+- **Configuración**: `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS` y `PRESTAMOS_MAX_ACTIVOS` impiden arrancar con valores inválidos o fuera de rango.
 - **Health checks**: `/health` responde siempre y `/health/ready` responde 503 cuando la base no está disponible.
 - **Seguridad**: headers de helmet, ausencia de `X-Powered-By`, CORS según `CORS_ORIGINS` (y headers expuestos al navegador) y `X-Request-Id` (se reutiliza el del cliente solo si es válido).
 - **Peticiones sin body**: responden 400 en vez de 500.
@@ -505,6 +511,8 @@ Ejemplo de respuesta de `POST /prestamos` (`201 Created`):
   "id": 1,
   "fecha_prestamo": "2026-10-29T20:51:08.908Z",
   "fecha_devolucion": null,
+  "fecha_vencimiento": "2026-11-12T20:51:08.908Z",
+  "vencido": false,
   "libro_id": 3,
   "libro": "Don Quijote de la Mancha",
   "usuario_id": 1,
@@ -513,6 +521,13 @@ Ejemplo de respuesta de `POST /prestamos` (`201 Created`):
 ```
 
 `fecha_devolucion: null` significa que el préstamo sigue activo (el libro no se ha devuelto).
+
+#### Vencimiento y máximo de préstamos activos
+
+- **Plazo.** Cada préstamo nuevo trae `fecha_vencimiento`: la fecha del préstamo más `PRESTAMO_DIAS` días (por defecto 14). `vencido` es `true` solo si el préstamo **sigue activo** y la fecha límite ya pasó; al devolverlo vuelve a `false`. Los préstamos que ya existían al aplicar la migración `011` reciben `fecha_prestamo + 14 días`, así que algunos antiguos aparecerán como vencidos.
+- **Listar vencidos.** `GET /prestamos?vencidos=true` devuelve solo los activos con la fecha límite pasada (un lector ve solo los suyos). Se combina con `usuarioId`, `libroId` y el cursor.
+- **Máximo.** Un usuario no puede tener más de `PRESTAMOS_MAX_ACTIVOS` préstamos activos (por defecto 3): el siguiente responde **409** con `code: "LIMITE_PRESTAMOS"` y no toca el stock. Si lo que pide es un libro que ya tiene prestado, responde `PRESTAMO_DUPLICADO`. Aplica igual si un bibliotecario presta a nombre de otro usuario. Devolver un libro libera un cupo. La comprobación va dentro de la transacción del préstamo y bloquea la fila del usuario, así que varias peticiones simultáneas del mismo usuario no pueden pasarse del tope.
+- **Para el frontend.** El plazo y el máximo no se piden a la API: se muestran con el mensaje del 409 o se configuran igual en el frontend. Si se quiere mostrar "te quedan N cupos", se cuenta con `GET /prestamos?activos=true`.
 
 #### Paginación de `GET /prestamos` (cursor)
 
@@ -530,6 +545,8 @@ El historial de préstamos crece todos los días, así que se pagina con **curso
       "id": 42,
       "fecha_prestamo": "2026-11-17T15:02:11.000Z",
       "fecha_devolucion": null,
+      "fecha_vencimiento": "2026-12-01T15:02:11.000Z",
+      "vencido": false,
       "libro_id": 3,
       "libro": "Ficciones",
       "usuario_id": 1,
@@ -641,6 +658,7 @@ Valores de `code`:
 | `PETICION_INVALIDA`     | 4xx    | Otros errores de la petición detectados por Express (ej. cuerpo demasiado grande)         |
 | `PERMISO_DENEGADO`      | 403    | El rol del token no puede usar ese endpoint (ver [roles](#rutas-protegidas-y-roles-rbac)) |
 | `REGISTRO_DUPLICADO`    | 409    | Valor único repetido (ISBN, email)                                                        |
+| `LIMITE_PRESTAMOS`      | 409    | El usuario ya tiene `PRESTAMOS_MAX_ACTIVOS` préstamos activos                             |
 | `PRESTAMO_DUPLICADO`    | 409    | El usuario ya tiene un préstamo activo de ese libro                                       |
 | `REGISTRO_RELACIONADO`  | 409    | El registro está relacionado con otros datos (ej. borrar un autor con libros)             |
 | `DEMASIADAS_PETICIONES` | 429    | Más de 20 logins desde la misma IP en 15 min                                              |
@@ -660,25 +678,25 @@ Internamente, los services lanzan `AppError(status, message, code)` ([src/utils/
 | `autores`        | Autores de los libros                                                                                                                         |
 | `libros`         | Libros con ISBN único y stock; cada uno pertenece a un autor                                                                                  |
 | `usuarios`       | Usuarios de la biblioteca, con email único, columna `password` (hash bcrypt, nunca se devuelve) y `rol` (`lector`, `bibliotecario` o `admin`) |
-| `prestamos`      | Préstamos de libros a usuarios; `fecha_devolucion` vacía = no devuelto                                                                        |
+| `prestamos`      | Préstamos de libros a usuarios; `fecha_devolucion` vacía = no devuelto; `fecha_vencimiento` = fecha límite                                    |
 | `audit_log`      | Auditoría: quién hizo qué, cuándo y desde dónde; solo escritura (ver [Auditoría](#auditoría--auditoria))                                      |
 | `refresh_tokens` | Sesiones: huella SHA-256 del token, familia, vencimiento y marcas de uso/revocación (ver [Sesiones](#sesiones-access-token-y-refresh-token))  |
 
-El esquema se construye **solo con migraciones** ([db/migrations/](db/migrations/)): `000` es el esquema inicial y cada archivo posterior es un cambio (`001` rol, `002` índice compuesto `(usuario_id, id)` de préstamos, `003` índice único parcial que impide dos préstamos activos del mismo libro por usuario, `004` email único sin distinguir mayúsculas, `005` columna `updated_at` mantenida por trigger en autores/libros/usuarios, `006` `password` obligatoria, `007` tabla `refresh_tokens`, `008` tabla `audit_log`, `009` índice `(libro_id, id)` de préstamos para filtrar por libro, `010` extensión `unaccent` para buscar sin distinguir tildes). Las migraciones 004 y 006 fallan con un mensaje claro si tu base ya tiene datos que las incumplen (emails repetidos por mayúsculas o usuarios sin contraseña): arréglalos a mano y vuelve a ejecutar. No hay un `schema.sql` aparte que pueda quedar desactualizado.
+El esquema se construye **solo con migraciones** ([db/migrations/](db/migrations/)): `000` es el esquema inicial y cada archivo posterior es un cambio (`001` rol, `002` índice compuesto `(usuario_id, id)` de préstamos, `003` índice único parcial que impide dos préstamos activos del mismo libro por usuario, `004` email único sin distinguir mayúsculas, `005` columna `updated_at` mantenida por trigger en autores/libros/usuarios, `006` `password` obligatoria, `007` tabla `refresh_tokens`, `008` tabla `audit_log`, `009` índice `(libro_id, id)` de préstamos para filtrar por libro, `010` extensión `unaccent` para buscar sin distinguir tildes, `011` fecha de vencimiento de los préstamos). Las migraciones 004 y 006 fallan con un mensaje claro si tu base ya tiene datos que las incumplen (emails repetidos por mayúsculas o usuarios sin contraseña): arréglalos a mano y vuelve a ejecutar. No hay un `schema.sql` aparte que pueda quedar desactualizado.
 
 Cómo funciona el ejecutor ([src/migraciones/](src/migraciones/)):
 
 - Aplica en orden los archivos que faltan, cada uno dentro de una transacción junto con su registro en `schema_migrations`: o se aplica completo o no queda rastro.
 - Guarda una huella (SHA-256) de cada archivo. Si una migración ya aplicada se edita, se niega a continuar: el cambio va en una migración **nueva**.
 - Un bloqueo de PostgreSQL (`pg_advisory_lock`) evita que dos ejecuciones corran a la vez.
-- Para crear una migración nueva, agrega `db/migrations/011_descripcion.sql` con un número mayor al último. Si necesita `CREATE INDEX CONCURRENTLY` (no admite transacción), empieza el archivo con la línea `-- migrar:sin-transaccion`.
+- Para crear una migración nueva, agrega `db/migrations/012_descripcion.sql` con un número mayor al último. Si necesita `CREATE INDEX CONCURRENTLY` (no admite transacción), empieza el archivo con la línea `-- migrar:sin-transaccion`.
 
 ## Estructura del proyecto
 
 ```
 db/
   init-test.ts        # crea la base de prueba (DB_NAME de .env.test) y recrea sus tablas
-  migrations/         # el esquema, versionado: 000 inicial, 001 rol, 002 índice, 003 préstamo único, 004 email, 005 updated_at, 006 password, 007 refresh_tokens, 008 audit_log, 009 índice por libro, 010 unaccent
+  migrations/         # el esquema, versionado: 000 inicial, 001 rol, 002 índice, 003 préstamo único, 004 email, 005 updated_at, 006 password, 007 refresh_tokens, 008 audit_log, 009 índice por libro, 010 unaccent, 011 vencimiento
   scripts/            # seed-rendimiento.sql: datos de prueba para medir consultas
 docs/
   rbac-matriz-permisos.md  # matriz de permisos por rol y las decisiones detrás
