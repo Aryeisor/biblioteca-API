@@ -60,6 +60,32 @@ export const revocarTodosDelUsuario = async (
     );
 };
 
+// Revoca las sesiones VIGENTES del usuario salvo la familia indicada (null = todas). Devuelve cuántas
+// sesiones (familias) cerró, no cuántos tokens: cada sesión acumula un token por cada renovación.
+export const revocarOtrasFamilias = async (
+    client: PoolClient,
+    usuarioId: number,
+    familiaConservada: string | null,
+): Promise<number> => {
+    // Bloquear ANTES: espera a las renovaciones en curso, y así el UPDATE (otra consulta) ya ve sus tokens
+    // nuevos. Un UPDATE solo no ve las filas insertadas después de que empezó. ORDER BY: mismo orden siempre.
+    await client.query(
+        'SELECT id FROM refresh_tokens WHERE usuario_id = $1 ORDER BY id FOR UPDATE',
+        [usuarioId],
+    );
+    const { rows } = await client.query<{ total: number }>(
+        `WITH revocados AS (
+           UPDATE refresh_tokens SET revocado_en = NOW()
+           WHERE usuario_id = $1 AND revocado_en IS NULL AND expira_en > NOW()
+             AND ($2::uuid IS NULL OR familia_id <> $2::uuid)
+           RETURNING familia_id
+         )
+         SELECT COUNT(DISTINCT familia_id)::int AS total FROM revocados`,
+        [usuarioId, familiaConservada],
+    );
+    return rows[0]?.total ?? 0;
+};
+
 // Limpieza oportunista: al iniciar sesión se borran los vencidos de ese usuario (usa el índice por usuario)
 export const borrarVencidos = async (client: PoolClient, usuarioId: number): Promise<void> => {
     await client.query('DELETE FROM refresh_tokens WHERE usuario_id = $1 AND expira_en <= NOW()', [

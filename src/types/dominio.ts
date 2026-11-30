@@ -69,6 +69,7 @@ export const ACCIONES_AUDITORIA = [
     'logout',
     'logout_todo',
     'rol_cambiado',
+    'password_cambiada',
     'usuario_eliminado',
 ] as const;
 export type AccionAuditoria = (typeof ACCIONES_AUDITORIA)[number];

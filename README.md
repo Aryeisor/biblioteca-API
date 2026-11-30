@@ -217,6 +217,7 @@ Los tests cubren:
 - **Usuarios**: todas las rutas requieren token, nunca se devuelve el password, y `PUT`/`DELETE` sobre otro usuario responden 403; paginación por offset (páginas distintas, página fuera de rango con el total real y parámetros inválidos) y filtros `q` y `rol`.
 - **Contrato para el frontend**: `GET /auth/me` (401 sin token; devuelve el usuario con `rol` y sin password), las respuestas de usuarios incluyen `rol`, y los errores `VALIDACION_FALLIDA` traen `errores` con `campo` nunca vacío.
 - **Préstamos**: el usuario se toma del token, fecha de vencimiento y marca `vencido`, `?vencidos=true`, máximo de préstamos activos (409 `LIMITE_PRESTAMOS`, también con 4 peticiones en paralelo), el stock baja al prestar y sube al devolver, sin stock responde 409, un préstamo solo se puede devolver una vez (409 y el stock no vuelve a subir) y solo bibliotecario o admin pueden devolver (un lector recibe 403); paginación con cursor (recorrer todas las páginas sin repetidos ni faltantes, combinada con `activos=true` y con el filtro del lector, cursor inválido) y filtros `libroId`/`usuarioId` (incluido el 403 de un lector que pide otro usuario), y validación de `activos`.
+- **Cambio de contraseña**: sin token 401, la vieja deja de servir y la nueva entra, contraseña actual incorrecta (400 `PASSWORD_ACTUAL_INCORRECTA`), nueva igual o corta, cierre de las demás sesiones conservando la actual (y todas si no hay cookie o ya se usó), cookie de otro usuario, renovación simultánea, auditoría y límite de 5 intentos.
 - **Concurrencia**: con un libro de stock 1, dos préstamos simultáneos de usuarios distintos no pueden ocurrir a la vez: uno responde 201, el otro 409 y el stock queda en 0.
 - **Roles (RBAC)**: cada endpoint rechaza con 403 `PERMISO_DENEGADO` a los roles que no le corresponden; un lector no puede devolver préstamos ni listar usuarios; un admin no puede quitarse el rol ni borrarse a sí mismo; el `rol` enviado en `POST /auth/registrar` se ignora.
 - **Configuración**: `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS` y `PRESTAMOS_MAX_ACTIVOS` impiden arrancar con valores inválidos o fuera de rango.
@@ -230,27 +231,30 @@ La API usa JWT. Las contraseñas se guardan como hash con bcrypt y nunca se devu
 
 ### Auth — `/auth`
 
-| Método | Ruta                | Descripción                       | Body                                                                                 |
-| ------ | ------------------- | --------------------------------- | ------------------------------------------------------------------------------------ |
-| POST   | `/auth/registrar`   | Registra un usuario               | `{ "nombre": "Ana Pérez", "email": "ana@correo.com", "password": "unaClaveSegura" }` |
-| POST   | `/auth/login`       | Inicia sesión y devuelve un token | `{ "email": "ana@correo.com", "password": "unaClaveSegura" }`                        |
-| POST   | `/auth/refresh`     | Renueva la sesión (cookie)        | — (usa la cookie `refresh_token`)                                                    |
-| POST   | `/auth/logout`      | Cierra la sesión de este equipo   | — (usa la cookie `refresh_token`)                                                    |
-| POST   | `/auth/logout-todo` | Cierra todas tus sesiones         | — (requiere `Authorization: Bearer <token>`)                                         |
-| GET    | `/auth/me`          | Devuelve tu usuario (con `rol`)   | — (requiere `Authorization: Bearer <token>`)                                         |
+| Método | Ruta                     | Descripción                                      | Body                                                                                             |
+| ------ | ------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| POST   | `/auth/registrar`        | Registra un usuario                              | `{ "nombre": "Ana Pérez", "email": "ana@correo.com", "password": "unaClaveSegura" }`             |
+| POST   | `/auth/login`            | Inicia sesión y devuelve un token                | `{ "email": "ana@correo.com", "password": "unaClaveSegura" }`                                    |
+| POST   | `/auth/refresh`          | Renueva la sesión (cookie)                       | — (usa la cookie `refresh_token`)                                                                |
+| POST   | `/auth/logout`           | Cierra la sesión de este equipo                  | — (usa la cookie `refresh_token`)                                                                |
+| POST   | `/auth/logout-todo`      | Cierra todas tus sesiones                        | — (requiere `Authorization: Bearer <token>`)                                                     |
+| GET    | `/auth/me`               | Devuelve tu usuario (con `rol`)                  | — (requiere `Authorization: Bearer <token>`)                                                     |
+| POST   | `/auth/cambiar-password` | Cambia tu contraseña y cierra tus otras sesiones | `{ "passwordActual": "...", "passwordNueva": "..." }` (requiere `Authorization: Bearer <token>`) |
 
 - `POST /auth/registrar` responde `201` con el usuario creado, sin password (`id`, `nombre`, `email`, `rol`, `created_at`). Reglas: `nombre` y `email` igual que en usuarios; `password` obligatorio, mínimo 8 caracteres y máximo 72 **bytes** (límite de bcrypt: una "ñ" ocupa 2 bytes y un emoji 4, así que con emojis el tope real son menos caracteres); email único (si se repite responde 409).
 - `POST /auth/login` responde `200` con `{ "token": "..." }` (el access token) y además guarda el refresh token en una cookie `httpOnly` (ver [Sesiones](#sesiones-access-token-y-refresh-token)). Si falta el email o la contraseña responde 400. Si el email no existe o la contraseña no coincide responde `401` con `{ "message": "Credenciales invalidas" }`: es el mismo mensaje en ambos casos a propósito, para no revelar qué emails están registrados. Por la misma razón, ambos casos **tardan lo mismo**: si el email no existe, se ejecuta igual un `bcrypt.compare` contra un hash ficticio (calculado una sola vez al cargar el módulo, con el mismo costo que los hashes reales). Sin esto, la respuesta rápida delataría qué emails no existen.
+- `POST /auth/cambiar-password` (requiere token) responde `204` sin cuerpo. `passwordNueva` sigue las mismas reglas que al registrarse y debe ser distinta de la actual (si no, `400 VALIDACION_FALLIDA` con el campo en `errores`). Si `passwordActual` no es correcta responde `400` con `code: "PASSWORD_ACTUAL_INCORRECTA"` y `errores: [{ campo: "passwordActual", ... }]`: es 400 y no 401 a propósito, porque un 401 haría que el frontend intente renovar o cerrar la sesión. Al cambiarla se **cierran todas las demás sesiones** del usuario; la de este dispositivo (la del refresh token de la cookie) se conserva, y sin cookie válida (o con una ya usada fuera del plazo de gracia) se cierran todas. Los access tokens ya emitidos siguen valiendo hasta que venzan (`JWT_EXPIRES_IN`, 15 min). El cambio, el cierre de sesiones y la auditoría ocurren en una sola transacción.
 
 ### Rate limiting
 
 Las rutas de `/auth` tienen límite de intentos para frenar la fuerza bruta ([src/middlewares/rateLimit.ts](src/middlewares/rateLimit.ts), ventana fija):
 
-| Ruta                   | Clave                                | Límite         | `code` al superarlo     |
-| ---------------------- | ------------------------------------ | -------------- | ----------------------- |
-| `POST /auth/login`     | IP                                   | 20 cada 15 min | `DEMASIADAS_PETICIONES` |
-| `POST /auth/login`     | email (sin espacios y en minúsculas) | 5 cada 15 min  | `DEMASIADOS_INTENTOS`   |
-| `POST /auth/registrar` | IP                                   | 10 cada hora   | `DEMASIADOS_REGISTROS`  |
+| Ruta                          | Clave                                | Límite         | `code` al superarlo           |
+| ----------------------------- | ------------------------------------ | -------------- | ----------------------------- |
+| `POST /auth/login`            | IP                                   | 20 cada 15 min | `DEMASIADAS_PETICIONES`       |
+| `POST /auth/login`            | email (sin espacios y en minúsculas) | 5 cada 15 min  | `DEMASIADOS_INTENTOS`         |
+| `POST /auth/registrar`        | IP                                   | 10 cada hora   | `DEMASIADOS_REGISTROS`        |
+| `POST /auth/cambiar-password` | usuario del token                    | 5 cada 15 min  | `DEMASIADOS_CAMBIOS_PASSWORD` |
 
 Al superar el límite responde `429` con el header `Retry-After` (segundos que faltan para que se reinicie la ventana).
 
@@ -586,13 +590,14 @@ Cada entrada trae `id`, `creado_en`, `accion`, `actor_id`, `objetivo_id`, `ip`, 
 | `refresh_reuso_detectado` | Se reutiliza un refresh token ya usado    | `familia_id`                              |
 | `logout`, `logout_todo`   | Cierre de sesión                          | —                                         |
 | `rol_cambiado`            | Un admin cambia el rol de alguien         | `de` y `a`                                |
+| `password_cambiada`       | Un usuario cambia su contraseña           | `sesiones_cerradas` y `sesion_conservada` |
 | `usuario_eliminado`       | Se borra un usuario                       | `autoeliminado`                           |
 
 **Qué NO se guarda, a propósito:** contraseñas, tokens, ni el email completo. En un login fallido el email se guarda solo como huella (un SHA-256 recortado): sirve para ver que el mismo correo se intentó varias veces, pero no se recupera. Tampoco se guarda el email de un usuario eliminado: la auditoría no debe conservar datos personales de alguien que ya no existe. Las lecturas (GET) no se auditan.
 
 **Cómo se escribe:**
 
-- Los cambios sensibles (`rol_cambiado`, `usuario_eliminado`, `logout`, `logout_todo`, `refresh_reuso_detectado`) se registran **en la misma transacción** que el cambio: o ocurren los dos o ninguno. No puede existir un cambio de rol sin su rastro.
+- Los cambios sensibles (`rol_cambiado`, `password_cambiada`, `usuario_eliminado`, `logout`, `logout_todo`, `refresh_reuso_detectado`) se registran **en la misma transacción** que el cambio: o ocurren los dos o ninguno. No puede existir un cambio de rol sin su rastro.
 - Los eventos de login y registro se escriben **sin bloquear**: si la tabla de auditoría falla, se deja un error en el log, pero el usuario puede entrar igual. Se prefiere que el login funcione a que una falla de la auditoría deje a todos fuera.
 - La tabla `audit_log` es de **solo escritura**: un trigger rechaza `UPDATE` y `DELETE`. No protege contra quien sea dueño de la tabla (puede desactivar el trigger); en producción la API debería conectarse con un rol que solo tenga `INSERT` y `SELECT`.
 - `actor_id` y `objetivo_id` no tienen clave foránea: el registro sobrevive aunque el usuario se elimine.
@@ -644,30 +649,32 @@ Todos los errores responden con `{ "message": "..." }`, y algunos incluyen adem�
 
 Valores de `code`:
 
-| `code`                  | Estado | Cuándo                                                                                    |
-| ----------------------- | ------ | ----------------------------------------------------------------------------------------- |
-| `TOKEN_REQUERIDO`       | 401    | No se envió el token                                                                      |
-| `RUTA_NO_ENCONTRADA`    | 404    | La ruta no existe                                                                         |
-| `APAGANDO`              | 503    | `/health/ready` durante el apagado                                                        |
-| `BD_NO_DISPONIBLE`      | 503    | `/health/ready` cuando la base no responde                                                |
-| `TOKEN_EXPIRADO`        | 401    | El token venció                                                                           |
-| `TOKEN_INVALIDO`        | 401    | El token es inválido                                                                      |
-| `JSON_INVALIDO`         | 400    | El cuerpo de la petición no es un JSON válido                                             |
-| `VALIDACION_FALLIDA`    | 400    | Datos incorrectos; trae `errores: [{ campo, mensaje }]` (ver abajo)                       |
-| `CURSOR_INVALIDO`       | 400    | El `cursor` de `GET /prestamos` no es válido (no salió de una respuesta de la API)        |
-| `PETICION_INVALIDA`     | 4xx    | Otros errores de la petición detectados por Express (ej. cuerpo demasiado grande)         |
-| `PERMISO_DENEGADO`      | 403    | El rol del token no puede usar ese endpoint (ver [roles](#rutas-protegidas-y-roles-rbac)) |
-| `REGISTRO_DUPLICADO`    | 409    | Valor único repetido (ISBN, email)                                                        |
-| `LIMITE_PRESTAMOS`      | 409    | El usuario ya tiene `PRESTAMOS_MAX_ACTIVOS` préstamos activos                             |
-| `PRESTAMO_DUPLICADO`    | 409    | El usuario ya tiene un préstamo activo de ese libro                                       |
-| `REGISTRO_RELACIONADO`  | 409    | El registro está relacionado con otros datos (ej. borrar un autor con libros)             |
-| `DEMASIADAS_PETICIONES` | 429    | Más de 20 logins desde la misma IP en 15 min                                              |
-| `DEMASIADOS_INTENTOS`   | 429    | Más de 5 logins con el mismo email en 15 min                                              |
-| `DEMASIADOS_REGISTROS`  | 429    | Más de 10 registros desde la misma IP en 1 hora                                           |
-| `DEMASIADOS_REFRESCOS`  | 429    | Más de 60 renovaciones de sesión desde la misma IP en 15 min                              |
-| `SESION_INVALIDA`       | 401    | El refresh token falta, no existe, venció, fue revocado o se reutilizó                    |
-| `REFRESH_EN_CURSO`      | 409    | Otra petición acaba de renovar esa misma sesión; reintenta con la cookie nueva            |
-| `ERROR_INTERNO`         | 500    | Error no controlado del servidor (la respuesta trae `requestId`)                          |
+| `code`                        | Estado | Cuándo                                                                                    |
+| ----------------------------- | ------ | ----------------------------------------------------------------------------------------- |
+| `TOKEN_REQUERIDO`             | 401    | No se envió el token                                                                      |
+| `RUTA_NO_ENCONTRADA`          | 404    | La ruta no existe                                                                         |
+| `APAGANDO`                    | 503    | `/health/ready` durante el apagado                                                        |
+| `BD_NO_DISPONIBLE`            | 503    | `/health/ready` cuando la base no responde                                                |
+| `TOKEN_EXPIRADO`              | 401    | El token venció                                                                           |
+| `TOKEN_INVALIDO`              | 401    | El token es inválido                                                                      |
+| `JSON_INVALIDO`               | 400    | El cuerpo de la petición no es un JSON válido                                             |
+| `VALIDACION_FALLIDA`          | 400    | Datos incorrectos; trae `errores: [{ campo, mensaje }]` (ver abajo)                       |
+| `CURSOR_INVALIDO`             | 400    | El `cursor` de `GET /prestamos` no es válido (no salió de una respuesta de la API)        |
+| `PETICION_INVALIDA`           | 4xx    | Otros errores de la petición detectados por Express (ej. cuerpo demasiado grande)         |
+| `PERMISO_DENEGADO`            | 403    | El rol del token no puede usar ese endpoint (ver [roles](#rutas-protegidas-y-roles-rbac)) |
+| `REGISTRO_DUPLICADO`          | 409    | Valor único repetido (ISBN, email)                                                        |
+| `LIMITE_PRESTAMOS`            | 409    | El usuario ya tiene `PRESTAMOS_MAX_ACTIVOS` préstamos activos                             |
+| `PRESTAMO_DUPLICADO`          | 409    | El usuario ya tiene un préstamo activo de ese libro                                       |
+| `REGISTRO_RELACIONADO`        | 409    | El registro está relacionado con otros datos (ej. borrar un autor con libros)             |
+| `DEMASIADAS_PETICIONES`       | 429    | Más de 20 logins desde la misma IP en 15 min                                              |
+| `DEMASIADOS_INTENTOS`         | 429    | Más de 5 logins con el mismo email en 15 min                                              |
+| `DEMASIADOS_REGISTROS`        | 429    | Más de 10 registros desde la misma IP en 1 hora                                           |
+| `DEMASIADOS_REFRESCOS`        | 429    | Más de 60 renovaciones de sesión desde la misma IP en 15 min                              |
+| `DEMASIADOS_CAMBIOS_PASSWORD` | 429    | Más de 5 intentos de cambiar la contraseña en 15 min (por usuario)                        |
+| `PASSWORD_ACTUAL_INCORRECTA`  | 400    | La contraseña actual de `POST /auth/cambiar-password` no coincide                         |
+| `SESION_INVALIDA`             | 401    | El refresh token falta, no existe, venció, fue revocado o se reutilizó                    |
+| `REFRESH_EN_CURSO`            | 409    | Otra petición acaba de renovar esa misma sesión; reintenta con la cookie nueva            |
+| `ERROR_INTERNO`               | 500    | Error no controlado del servidor (la respuesta trae `requestId`)                          |
 
 Internamente, los services lanzan `AppError(status, message, code)` ([src/utils/AppError.ts](src/utils/AppError.ts)) y el middleware [errorHandler.ts](src/middlewares/errorHandler.ts) lo convierte en la respuesta HTTP.
 
@@ -813,7 +820,7 @@ Qué se aplicó en cada fase del proyecto y dónde verlo en este README.
 - **Registro de migraciones:** un ejecutor propio aplica las migraciones en orden, guarda la huella de cada archivo, usa un bloqueo para que no corran dos a la vez y ejecuta cada una en su transacción. El esquema se construye solo con migraciones, sin `schema.sql` aparte ([ver](#base-de-datos))
 - **Esquema endurecido:** email único sin distinguir mayúsculas (`004`), `updated_at` mantenido por trigger (`005`), `password` obligatoria (`006`) y límite de contraseña de 72 **bytes**, el de bcrypt
 - **Rate limiting en Redis:** los contadores se comparten entre instancias; si Redis falla, la petición pasa y queda en el log. Redis está en Docker Compose y en el CI ([ver](#rate-limiting))
-- **Sesiones:** access token corto más refresh token con rotación, detección de reuso y cookie `httpOnly`; el rol se vuelve a leer en cada renovación ([ver](#sesiones-access-token-y-refresh-token))
+- **Sesiones:** access token corto más refresh token con rotación, detección de reuso y cookie `httpOnly`; cambio de contraseña que cierra las demás sesiones; el rol se vuelve a leer en cada renovación ([ver](#sesiones-access-token-y-refresh-token))
 - **Auditoría:** tabla `audit_log` de solo escritura, con las acciones críticas escritas en la misma transacción que el cambio y `GET /auditoria` solo para admin ([ver](#auditoría--auditoria))
 - **Evaluación de un ORM:** experimento con Drizzle en el repositorio de autores, sobre el `Pool` de `pg` existente. Decisión: adoptarlo en las consultas simples y dejar en SQL a mano las de préstamos, usuarios, sesiones y auditoría, que usan CTE con bloqueo, window functions o transacciones explícitas ([ver](docs/evaluacion-orm.md))
 - **Drizzle en libros:** `buscarPorId`, `crear`, `actualizar`, `eliminar` y `actualizarStock` usan Drizzle; `listar` (`COUNT(*) OVER()`) y los bloqueos de stock con `FOR UPDATE` siguen en SQL. Pruebas nuevas de PUT y DELETE

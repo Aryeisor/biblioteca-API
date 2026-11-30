@@ -228,3 +228,201 @@ describe('Cerrar sesión', () => {
         assert.equal((await refrescar(cookieParaEnviar(b))).status, 401);
     });
 });
+
+describe('POST /auth/cambiar-password', () => {
+    const NUEVA = 'otraClave9876';
+
+    // Cambia la contraseña con la sesión `res` (access token en el header, refresh token en la cookie)
+    const cambiar = (
+        res: Response,
+        cuerpo: object,
+        { conCookie = true }: { conCookie?: boolean } = {},
+    ) => {
+        const peticion = api
+            .post('/auth/cambiar-password')
+            .set('Authorization', `Bearer ${res.body.token}`);
+        if (conCookie) peticion.set('Cookie', cookieParaEnviar(res));
+        return peticion.send(cuerpo);
+    };
+
+    it('sin token da 401', async () => {
+        const res = await api
+            .post('/auth/cambiar-password')
+            .send({ passwordActual: PASSWORD, passwordNueva: NUEVA });
+        assert.equal(res.status, 401);
+    });
+
+    it('cambia la contraseña: 204, la vieja deja de servir y la nueva entra', async () => {
+        const { email } = await nuevoUsuario();
+        const sesion = await iniciarSesion(email);
+        const res = await cambiar(sesion, { passwordActual: PASSWORD, passwordNueva: NUEVA });
+        assert.equal(res.status, 204);
+
+        assert.equal((await iniciarSesion(email)).status, 401);
+        const nueva = await api.post('/auth/login').send({ email, password: NUEVA });
+        assert.equal(nueva.status, 200);
+    });
+
+    it('con la contraseña actual incorrecta da 400 PASSWORD_ACTUAL_INCORRECTA (no 401) y no cambia nada', async () => {
+        const { email } = await nuevoUsuario();
+        const sesion = await iniciarSesion(email);
+        const res = await cambiar(sesion, { passwordActual: 'equivocada1', passwordNueva: NUEVA });
+        assert.equal(res.status, 400);
+        assert.equal(res.body.code, 'PASSWORD_ACTUAL_INCORRECTA');
+        assert.equal(res.body.errores[0].campo, 'passwordActual');
+
+        assert.equal((await iniciarSesion(email)).status, 200);
+    });
+
+    it('rechaza una nueva igual a la actual, demasiado corta o un body incompleto con 400', async () => {
+        const { email } = await nuevoUsuario();
+        const sesion = await iniciarSesion(email);
+
+        const igual = await cambiar(sesion, { passwordActual: PASSWORD, passwordNueva: PASSWORD });
+        assert.equal(igual.status, 400);
+        assert.equal(igual.body.code, 'VALIDACION_FALLIDA');
+        assert.equal(igual.body.errores[0].campo, 'passwordNueva');
+
+        const corta = await cambiar(sesion, { passwordActual: PASSWORD, passwordNueva: 'corta' });
+        assert.equal(corta.status, 400);
+        assert.equal(corta.body.errores[0].campo, 'passwordNueva');
+
+        const sinActual = await cambiar(sesion, { passwordNueva: NUEVA });
+        assert.equal(sinActual.status, 400);
+        assert.equal(sinActual.body.errores[0].campo, 'passwordActual');
+    });
+
+    it('cierra las demás sesiones y conserva la de este dispositivo', async () => {
+        const { email } = await nuevoUsuario();
+        const actual = await iniciarSesion(email);
+        const otra = await iniciarSesion(email);
+
+        await cambiar(actual, { passwordActual: PASSWORD, passwordNueva: NUEVA }).expect(204);
+
+        assert.equal((await refrescar(cookieParaEnviar(actual))).status, 200);
+        const cerrada = await refrescar(cookieParaEnviar(otra));
+        assert.equal(cerrada.status, 401);
+        assert.equal(cerrada.body.code, 'SESION_INVALIDA');
+    });
+
+    it('sin la cookie no hay sesión que conservar: se cierran todas', async () => {
+        const { email } = await nuevoUsuario();
+        const a = await iniciarSesion(email);
+        const b = await iniciarSesion(email);
+
+        await cambiar(
+            a,
+            { passwordActual: PASSWORD, passwordNueva: NUEVA },
+            { conCookie: false },
+        ).expect(204);
+
+        assert.equal((await refrescar(cookieParaEnviar(a))).status, 401);
+        assert.equal((await refrescar(cookieParaEnviar(b))).status, 401);
+    });
+
+    it('con la cookie de otro usuario cierra todas las propias y no toca la ajena', async () => {
+        const { email } = await nuevoUsuario();
+        const propia = await iniciarSesion(email);
+        const ajena = await iniciarSesion((await nuevoUsuario()).email);
+
+        await api
+            .post('/auth/cambiar-password')
+            .set('Authorization', `Bearer ${propia.body.token}`)
+            .set('Cookie', cookieParaEnviar(ajena))
+            .send({ passwordActual: PASSWORD, passwordNueva: NUEVA })
+            .expect(204);
+
+        assert.equal((await refrescar(cookieParaEnviar(propia))).status, 401);
+        assert.equal((await refrescar(cookieParaEnviar(ajena))).status, 200);
+    });
+
+    it('si la cookie ya se usó fuera del plazo de gracia, no conserva esa sesión', async () => {
+        const { email } = await nuevoUsuario();
+        const victima = await iniciarSesion(email);
+        // otro renueva con una copia de la cookie y se queda con el token nuevo
+        const copia = await refrescar(cookieParaEnviar(victima));
+        await pool.query(
+            "UPDATE refresh_tokens SET usado_en = NOW() - INTERVAL '1 minute' WHERE token_hash = $1",
+            [huella(cookieParaEnviar(victima))],
+        );
+
+        await cambiar(victima, { passwordActual: PASSWORD, passwordNueva: NUEVA }).expect(204);
+
+        assert.equal((await refrescar(cookieParaEnviar(copia))).status, 401);
+    });
+
+    it('cierra también el token de una renovación que termina durante el cambio', async () => {
+        const { email, id } = await nuevoUsuario();
+        const actual = await iniciarSesion(email);
+        const otra = await iniciarSesion(email);
+
+        // Renovación a medias de la otra sesión, a mano para controlar cuándo hace COMMIT
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            const { rows } = await client.query<{ familia_id: string }>(
+                'UPDATE refresh_tokens SET usado_en = NOW() WHERE token_hash = $1 RETURNING familia_id',
+                [huella(cookieParaEnviar(otra))],
+            );
+            await client.query(
+                `INSERT INTO refresh_tokens (usuario_id, familia_id, token_hash, expira_en)
+                 VALUES ($1, $2, $3, NOW() + INTERVAL '1 day')`,
+                [id, rows[0]?.familia_id, huella('renovacion-en-curso')],
+            );
+
+            // then() dispara la petición ya, sin esperar la respuesta
+            const cambio = cambiar(actual, { passwordActual: PASSWORD, passwordNueva: NUEVA }).then(
+                (res) => res,
+            );
+            let bloqueado = false;
+            for (let i = 0; i < 100 && !bloqueado; i++) {
+                await new Promise((r) => setTimeout(r, 50));
+                const espera = await pool.query(
+                    "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                );
+                bloqueado = espera.rows.length > 0;
+            }
+            assert.ok(bloqueado, 'el cambio debería esperar a la renovación en curso');
+            await client.query('COMMIT');
+            assert.equal((await cambio).status, 204);
+        } finally {
+            client.release();
+        }
+
+        const { rows } = await pool.query<{ revocado: boolean }>(
+            'SELECT revocado_en IS NOT NULL AS revocado FROM refresh_tokens WHERE token_hash = $1',
+            [huella('renovacion-en-curso')],
+        );
+        assert.equal(rows[0]?.revocado, true);
+    });
+
+    it('queda auditado con cuántas sesiones se cerraron y sin guardar contraseñas', async () => {
+        const { email, id } = await nuevoUsuario();
+        const actual = await iniciarSesion(email);
+        await iniciarSesion(email);
+        await cambiar(actual, { passwordActual: PASSWORD, passwordNueva: NUEVA }).expect(204);
+
+        const { rows } = await pool.query<{ actor_id: number; detalle: Record<string, unknown> }>(
+            "SELECT actor_id, detalle FROM audit_log WHERE accion = 'password_cambiada' AND objetivo_id = $1",
+            [id],
+        );
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0]?.actor_id, id);
+        assert.deepEqual(rows[0]?.detalle, { sesiones_cerradas: 1, sesion_conservada: true });
+    });
+
+    it('el 6º intento en 15 minutos da 429 DEMASIADOS_CAMBIOS_PASSWORD', async () => {
+        const { email } = await nuevoUsuario();
+        const sesion = await iniciarSesion(email);
+        for (let i = 0; i < 5; i++) {
+            const res = await cambiar(sesion, {
+                passwordActual: 'equivocada1',
+                passwordNueva: NUEVA,
+            });
+            assert.equal(res.status, 400);
+        }
+        const res = await cambiar(sesion, { passwordActual: PASSWORD, passwordNueva: NUEVA });
+        assert.equal(res.status, 429);
+        assert.equal(res.body.code, 'DEMASIADOS_CAMBIOS_PASSWORD');
+    });
+});

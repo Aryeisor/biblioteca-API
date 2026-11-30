@@ -51,7 +51,7 @@ export const crearConPassword = async (
     return primeraFila(rows, 'INSERT usuarios');
 };
 
-// Es la única consulta que devuelve el hash de la contraseña: solo la usa el login
+// Devuelve el hash de la contraseña: solo la usa el login
 export const buscarPorEmail = async (
     email: string,
 ): Promise<UsuarioConCredenciales | undefined> => {
@@ -60,6 +60,25 @@ export const buscarPorEmail = async (
         [email],
     );
     return rows[0];
+};
+
+// Para verificar la contraseña actual antes de cambiarla (trae el hash: solo lo usa el cambio de contraseña)
+export const buscarCredencialesPorId = async (
+    id: number,
+): Promise<UsuarioConCredenciales | undefined> => {
+    const { rows } = await pool.query<UsuarioConCredenciales>(
+        'SELECT id, nombre, email, password, rol FROM usuarios WHERE id = $1',
+        [id],
+    );
+    return rows[0];
+};
+
+export const actualizarPassword = async (
+    client: PoolClient,
+    id: number,
+    passwordHash: string,
+): Promise<void> => {
+    await client.query('UPDATE usuarios SET password = $1 WHERE id = $2', [passwordHash, id]);
 };
 
 export const actualizar = async (

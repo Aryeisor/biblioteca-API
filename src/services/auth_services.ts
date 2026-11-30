@@ -1,11 +1,12 @@
 import bcrypt from 'bcryptjs';
 import * as repo from '../repositories/usuarios_repositories.js';
-import { iniciarSesion } from './sesiones_services.js';
-import { auditar, huellaCorta } from './auditoria_services.js';
+import { cerrarOtrasSesiones, iniciarSesion } from './sesiones_services.js';
+import { auditar, huellaCorta, registrarEn } from './auditoria_services.js';
 import type { ContextoAuditoria } from '../types/dominio.js';
 import { AppError } from '../utils/AppError.js';
 import { parsear } from '../schemas/comunes.js';
-import { esquemaRegistro, esquemaLogin } from '../schemas/usuarios.js';
+import { esquemaRegistro, esquemaLogin, esquemaCambiarPassword } from '../schemas/usuarios.js';
+import { enTransaccion } from '../utils/transaccion.js';
 
 const COSTO_BCRYPT = 10;
 // Se calcula una sola vez al cargar el módulo (top-level await). Mismo costo que los hashes reales,
@@ -65,4 +66,46 @@ export const login = async (datos: unknown, contexto: ContextoAuditoria) => {
         contexto,
     });
     return { token: accessToken, refreshToken };
+};
+
+// Cambia la contraseña de quien tiene la sesión abierta y cierra sus demás sesiones (si alguien más la
+// tenía, deja de entrar). La sesión de este dispositivo —la del refresh token de la cookie— se conserva.
+// Los access tokens ya emitidos siguen valiendo hasta que venzan (JWT_EXPIRES_IN): son sin estado.
+export const cambiarPassword = async (
+    usuarioId: number,
+    datos: unknown,
+    refreshToken: string | undefined,
+    contexto: ContextoAuditoria,
+): Promise<void> => {
+    const { passwordActual, passwordNueva } = parsear(esquemaCambiarPassword, datos);
+
+    const credenciales = await repo.buscarCredencialesPorId(usuarioId);
+    if (!credenciales) throw new AppError(404, 'Usuario no encontrado');
+
+    const correcta = credenciales.password
+        ? await bcrypt.compare(passwordActual, credenciales.password)
+        : false;
+    // 400 y no 401: un 401 haría que el frontend intente renovar la sesión o la cierre. Va como error del
+    // campo passwordActual para pintarlo junto al input.
+    if (!correcta)
+        throw new AppError(
+            400,
+            'La contraseña actual es incorrecta',
+            'PASSWORD_ACTUAL_INCORRECTA',
+            [{ campo: 'passwordActual', mensaje: 'La contraseña actual es incorrecta' }],
+        );
+
+    const nuevoHash = await bcrypt.hash(passwordNueva, COSTO_BCRYPT);
+    // Cambio, cierre de sesiones y auditoría juntos: no puede quedar la clave cambiada con sesiones abiertas
+    await enTransaccion(async (client) => {
+        await repo.actualizarPassword(client, usuarioId, nuevoHash);
+        const { cerradas, conservada } = await cerrarOtrasSesiones(client, usuarioId, refreshToken);
+        await registrarEn(client, {
+            accion: 'password_cambiada',
+            actorId: usuarioId,
+            objetivoId: usuarioId,
+            detalle: { sesiones_cerradas: cerradas, sesion_conservada: conservada },
+            contexto,
+        });
+    });
 };

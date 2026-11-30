@@ -68,6 +68,17 @@ export const logoutTodo = async (req: Request, res: Response): Promise<void> => 
     res.status(204).end();
 };
 
+// Cambia la contraseña y cierra las demás sesiones; la de este dispositivo sigue (usa la cookie).
+export const cambiarPassword = async (req: Request, res: Response): Promise<void> => {
+    await service.cambiarPassword(
+        usuarioActual(req).id,
+        req.body,
+        leerCookie(req, COOKIE_REFRESH),
+        contextoDe(req),
+    );
+    res.status(204).end();
+};
+
 // Quién soy: el frontend lo llama al arrancar (tras el refresh) para saber nombre y rol sin decodificar el JWT.
 // Lee de la base, no del token: un cambio de rol o de nombre se ve de inmediato.
 export const me = async (req: Request, res: Response): Promise<void> => {
