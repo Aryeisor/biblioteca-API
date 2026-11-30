@@ -12,15 +12,24 @@ const SELECT_BASE = `
   JOIN usuarios u ON u.id = p.usuario_id
 `;
 
-// usuarioId null = todos los usuarios. cursorId null = primera página.
+type FiltroPrestamos = {
+    soloActivos: boolean;
+    usuarioId: number | null; // null = todos los usuarios
+    libroId: number | null; // null = todos los libros
+    cursorId: number | null; // null = primera página
+    limite: number;
+};
+
+// Cada filtro null se omite.
 // Orden del más reciente al más viejo: la página siguiente son los ids MENORES que el último visto.
 // Pide limite + 1 filas: si llega la extra, el servicio sabe que hay otra página sin hacer un COUNT.
-export const listar = async (
-    soloActivos = false,
-    usuarioId: number | null = null,
-    cursorId: number | null = null,
-    limite = 20,
-): Promise<Prestamo[]> => {
+export const listar = async ({
+    soloActivos,
+    usuarioId,
+    libroId,
+    cursorId,
+    limite,
+}: FiltroPrestamos): Promise<Prestamo[]> => {
     // Sin anotar, TypeScript no sabe qué guardará cada arreglo vacío
     const condiciones: string[] = [];
     const params: unknown[] = [];
@@ -28,6 +37,10 @@ export const listar = async (
     if (usuarioId !== null) {
         params.push(usuarioId);
         condiciones.push(`p.usuario_id = $${params.length}`);
+    }
+    if (libroId !== null) {
+        params.push(libroId);
+        condiciones.push(`p.libro_id = $${params.length}`);
     }
     if (cursorId !== null) {
         params.push(cursorId);

@@ -1,0 +1,11 @@
+-- 009: índice compuesto (libro_id, id) en prestamos
+--
+-- Sirve para GET /prestamos?libroId=N (bibliotecario/admin): Postgres encuentra el libro y
+-- recorre sus préstamos ya ordenados por id (WHERE libro_id = $1 AND id < $cursor ORDER BY id DESC
+-- LIMIT n), igual que el índice de la 002 hace con usuario_id. Además cubre la FK libro_id:
+-- borrar un libro necesita buscar sus préstamos y sin índice recorría toda la tabla.
+--
+-- El ejecutor de migraciones ya corre cada archivo dentro de una transacción, así que no lleva BEGIN/COMMIT.
+-- Sin CONCURRENTLY a propósito: prestamos es pequeña y el índice se crea en un instante. Con millones de
+-- filas haría falta CONCURRENTLY (y la primera línea `-- migrar:sin-transaccion`) para no bloquear escrituras.
+CREATE INDEX IF NOT EXISTS idx_prestamos_libro_id_id ON prestamos (libro_id, id);

@@ -4,7 +4,8 @@ import pool from '../config/db.js';
 import { db } from '../orm/cliente.js';
 import { autores, libros } from '../orm/esquema.js';
 import type { FilaConTotal, Id, Libro, LibroBloqueado } from '../types/dominio.js';
-import type { DatosLibro } from '../schemas/libros.js';
+import type { DatosLibro, FiltroLibros } from '../schemas/libros.js';
+import { patronContiene } from '../utils/busqueda.js';
 import { primeraFila } from '../utils/filas.js';
 
 // PR 7: las consultas simples (buscarPorId, crear, actualizar, eliminar, actualizarStock) usan Drizzle.
@@ -22,33 +23,56 @@ const columnasLibro = {
     autor: autores.nombre,
 };
 
-//$1: el parámetro. Se reemplaza por el primer valor del arreglo [titulo].
-//::text: es un cast, o sea “trata este valor como texto”. PostgreSQL necesita saber el tipo del parámetro cuando es NULL; sin el cast, a veces da error de tipo (“could not determine data type of parameter $1”). Se pone una sola vez, en la primera aparición.
-//ILIKE: como LIKE (buscar por patrón) pero ignora mayúsculas y minúsculas. 'cien' encuentra “Cien años de soledad”.
-//'%' || $1 || '%': || en SQL concatena texto. Y % significa “cualquier cosa”. Si $1 es cien, queda:
-//'%cien%'  →  "cualquier cosa + cien + cualquier cosa"
-//Es decir, que cien aparezca en cualquier parte del título.
-//ORDER BY l.id: ordena los resultados por id para que siempre salgan en el mismo orden.
-//COUNT(*) OVER(): window function. Cuenta las filas que cumplen el WHERE ANTES del LIMIT y pega ese total en cada fila.
-//LIMIT $2: cuántas filas devolver (tamaño de página). OFFSET $3: cuántas saltarse (pagina - 1) * limite.
-//Si limite es null, PostgreSQL lo toma como LIMIT ALL (sin límite).
-//
-// Ojo: "titulo = null" sin anotar el tipo haría que TypeScript infiera el tipo `null` (y nada más).
+// Columnas por las que se puede ordenar: lista cerrada. `filtro.ordenar` ya viene validado como una de
+// estas claves, y aun así lo que se pega al SQL es el valor de ESTE objeto, nunca texto del cliente.
+const ORDEN_SQL = { id: 'l.id', titulo: 'l.titulo', autor: 'a.nombre', stock: 'l.stock' } as const;
+
+// Los valores del filtro SIEMPRE van como parámetros ($1, $2...): `agregar` los guarda y devuelve su
+// marcador. ILIKE ignora mayúsculas y unaccent las tildes; patronContiene escapa % y _ para buscar el texto tal cual.
+// COUNT(*) OVER(): total de filas que cumplen el WHERE ANTES del LIMIT, repetido en cada fila.
+// Desempate por l.id: sin él, el orden entre libros con el mismo título/stock cambiaría entre páginas.
+// limite null = LIMIT ALL.
 export const listar = async (
-    titulo: string | null = null,
+    filtro: FiltroLibros,
     limite: number | null = null,
     offset = 0,
 ): Promise<FilaConTotal<Libro>[]> => {
+    const params: unknown[] = [];
+    const agregar = (valor: unknown): string => {
+        params.push(valor);
+        return `$${params.length}`;
+    };
+
+    const condiciones: string[] = [];
+    // unaccent en los dos lados: la búsqueda ignora tildes (el ISBN no las tiene)
+    const coincide = (columna: string, patron: string): string =>
+        `unaccent(${columna}) ILIKE unaccent(${patron})`;
+    if (filtro.titulo)
+        condiciones.push(coincide('l.titulo', agregar(patronContiene(filtro.titulo))));
+    if (filtro.isbn) condiciones.push(`l.isbn ILIKE ${agregar(patronContiene(filtro.isbn))}`);
+    if (filtro.q) {
+        const patron = agregar(patronContiene(filtro.q));
+        condiciones.push(
+            `(${coincide('l.titulo', patron)} OR ${coincide('a.nombre', patron)} OR l.isbn ILIKE ${patron})`,
+        );
+    }
+    if (filtro.autorId !== undefined) condiciones.push(`l.autor_id = ${agregar(filtro.autorId)}`);
+    if (filtro.disponible !== undefined)
+        condiciones.push(filtro.disponible ? 'l.stock > 0' : 'l.stock = 0');
+
+    const where = condiciones.length ? `WHERE ${condiciones.join(' AND ')}` : '';
+    const direccion = filtro.direccion === 'desc' ? 'DESC' : 'ASC';
+    const paginacion = `LIMIT ${agregar(limite)} OFFSET ${agregar(offset)}`;
+
     const { rows } = await pool.query<FilaConTotal<Libro>>(
-        `
-     SELECT l.id, l.titulo, l.isbn, l.stock, l.autor_id, a.nombre AS autor,
+        `SELECT l.id, l.titulo, l.isbn, l.stock, l.autor_id, a.nombre AS autor,
             COUNT(*) OVER() AS total
      FROM libros l
      JOIN autores a ON a.id = l.autor_id
-     WHERE ($1::text IS NULL OR l.titulo ILIKE '%' || $1 || '%')
-     ORDER BY l.id
-     LIMIT $2 OFFSET $3`,
-        [titulo, limite, offset],
+     ${where}
+     ORDER BY ${ORDEN_SQL[filtro.ordenar]} ${direccion}, l.id
+     ${paginacion}`,
+        params,
     );
 
     return rows;

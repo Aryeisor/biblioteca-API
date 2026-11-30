@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { ERROR_CUERPO, esquemaId, textoObligatorio } from './comunes.js';
+import {
+    ERROR_CUERPO,
+    booleanoFiltro,
+    esquemaId,
+    textoFiltro,
+    textoObligatorio,
+    vacioComoAusente,
+} from './comunes.js';
 
 const MENSAJE_STOCK = 'El stock debe ser un entero mayor o igual a 0';
 const esquemaStock = z.coerce.number(MENSAJE_STOCK).int(MENSAJE_STOCK).min(0, MENSAJE_STOCK);
@@ -37,8 +44,28 @@ export const esquemaStockObligatorio = z
     )
     .pipe(esquemaStock);
 
-// GET /libros?titulo=...  (?titulo=a&titulo=b llega como arreglo: se rechaza)
-export const esquemaFiltroTitulo = z.object(
-    { titulo: z.string('El filtro titulo debe ser texto').trim().optional() },
+// Columnas por las que se puede ordenar GET /libros. El repositorio las traduce a SQL con una lista
+// cerrada: lo que escribe el cliente nunca se pega en el ORDER BY.
+export const ORDENES_LIBRO = ['id', 'titulo', 'autor', 'stock'] as const;
+
+// GET /libros?titulo=&q=&isbn=&autorId=&disponible=&ordenar=&direccion=
+// (un filtro repetido, ej. ?q=a&q=b, llega como arreglo: se rechaza con 400)
+export const esquemaFiltroLibros = z.object(
+    {
+        titulo: textoFiltro('titulo'),
+        // q busca a la vez en título, nombre del autor e ISBN (la caja de búsqueda del frontend)
+        q: textoFiltro('q'),
+        isbn: textoFiltro('isbn'),
+        autorId: vacioComoAusente(esquemaId('autorId').optional()),
+        disponible: booleanoFiltro('disponible'),
+        ordenar: vacioComoAusente(
+            z.enum(ORDENES_LIBRO, `ordenar debe ser: ${ORDENES_LIBRO.join(', ')}`).default('id'),
+        ),
+        direccion: vacioComoAusente(
+            z.enum(['asc', 'desc'], 'direccion debe ser asc o desc').default('asc'),
+        ),
+    },
     ERROR_CUERPO,
 );
+
+export type FiltroLibros = z.output<typeof esquemaFiltroLibros>;

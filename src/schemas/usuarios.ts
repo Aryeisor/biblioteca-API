@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ROLES } from '../types/dominio.js';
-import { ERROR_CUERPO, textoObligatorio } from './comunes.js';
+import { ERROR_CUERPO, textoFiltro, textoObligatorio, vacioComoAusente } from './comunes.js';
 
 export const esquemaNombre = textoObligatorio(
     'El nombre es obligatorio',
@@ -57,3 +57,14 @@ export const esquemaLogin = z.object(
     },
     { error: OBLIGATORIOS },
 );
+
+// GET /usuarios?q=&rol=  (q busca en nombre o email; ?q=a&q=b llega como arreglo y se rechaza con 400)
+export const esquemaFiltroUsuarios = z.object(
+    {
+        q: textoFiltro('q'),
+        rol: vacioComoAusente(z.enum(ROLES, `rol debe ser: ${ROLES.join(', ')}`).optional()),
+    },
+    ERROR_CUERPO,
+);
+
+export type FiltroUsuarios = z.output<typeof esquemaFiltroUsuarios>;

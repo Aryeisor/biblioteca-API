@@ -2,7 +2,7 @@ import * as repo from '../repositories/libros_repositories.js';
 import * as autoresRepo from '../repositories/autores_repositories.js';
 import { AppError } from '../utils/AppError.js';
 import { validarId, parsear } from '../schemas/comunes.js';
-import { esquemaLibro, esquemaStockObligatorio, esquemaFiltroTitulo } from '../schemas/libros.js';
+import { esquemaLibro, esquemaStockObligatorio, esquemaFiltroLibros } from '../schemas/libros.js';
 import { paginarOffset, type ParametrosPagina } from '../utils/paginacion.js';
 
 const verificarAutor = async (autorId: number) => {
@@ -20,12 +20,20 @@ export const actualizarStock = async (id: unknown, stock: unknown) => {
     return repo.buscarPorId(libroId);
 };
 
-type FiltroLibros = ParametrosPagina & { titulo?: unknown };
+// Lo que llega de la query string, sin validar (por eso unknown)
+type EntradaListarLibros = ParametrosPagina & {
+    titulo?: unknown;
+    q?: unknown;
+    isbn?: unknown;
+    autorId?: unknown;
+    disponible?: unknown;
+    ordenar?: unknown;
+    direccion?: unknown;
+};
 
-export const listar = ({ titulo, pagina, limite }: FiltroLibros = {}) => {
-    // ?titulo=a&titulo=b llega como arreglo: el esquema lo rechaza con 400 (antes respondía 500).
-    const { titulo: tituloLimpio } = parsear(esquemaFiltroTitulo, { titulo });
-    const filtro = tituloLimpio || null;
+export const listar = ({ pagina, limite, ...filtros }: EntradaListarLibros = {}) => {
+    // Un filtro repetido (?q=a&q=b) llega como arreglo: el esquema lo rechaza con 400 (no 500).
+    const filtro = parsear(esquemaFiltroLibros, filtros);
     return paginarOffset({ pagina, limite }, (lim, offset) => repo.listar(filtro, lim, offset));
 };
 

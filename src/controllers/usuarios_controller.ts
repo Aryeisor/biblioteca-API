@@ -4,8 +4,8 @@ import { usuarioActual } from '../middlewares/auth.js';
 import { contextoDe } from '../utils/contexto.js';
 
 export const listar = async (req: Request, res: Response): Promise<void> => {
-    const { pagina, limite } = req.query;
-    res.json(await service.listar({ pagina, limite }));
+    const { q, rol, pagina, limite } = req.query;
+    res.json(await service.listar({ q, rol, pagina, limite }));
 };
 
 export const buscarPorId = async (req: Request, res: Response): Promise<void> => {
