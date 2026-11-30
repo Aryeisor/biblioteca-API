@@ -44,6 +44,8 @@ Códigos de error: sin token o con token inválido → `401`; rol no permitido o
 ## Estado
 
 1. ✅ Migración `001_agregar_rol_usuarios.sql` + `schema.sql` actualizado
-2. ✅ `rol` en el JWT (`sub`, `rol`) + middleware `authorize(...roles)` en todas las rutas
+2. ✅ `rol` en el JWT (`sub`, `rol`) + middleware `authorize(...roles)` en las rutas restringidas por rol (las públicas y las de `/auth` no lo usan)
 3. ✅ Reglas de propiedad (préstamos, usuarios) + `PATCH /usuarios/:id/rol` + prevención de auto-bloqueo
-4. ✅ Tests por rol (63 en verde)
+4. ✅ `GET /auditoria`, solo para admin
+5. ✅ Filtros de préstamos y usuarios con las restricciones por rol de la matriz
+6. ✅ Tests de permisos por rol incluidos en la suite (309 tests en verde en total al 2026-11-30)
