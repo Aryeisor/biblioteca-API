@@ -10,6 +10,7 @@ import {
     type Sesion,
 } from './helpers.js';
 import pool from '../src/config/db.js';
+import { config } from '../src/config/env.js';
 import type { Libro } from '../src/types/dominio.js';
 
 type PrestamoApi = { id: number };
@@ -153,6 +154,15 @@ describe('Préstamos', () => {
             .send({ libroId: otroLibro.id, usuarioId: beto.id });
         assert.equal(res.status, 201);
         assert.equal(res.body.usuario_id, beto.id);
+    });
+
+    it('prestar a un usuario que no existe da 404', async () => {
+        const res = await api
+            .post('/prestamos')
+            .set(bearer(biblio))
+            .send({ libroId: otroLibro.id, usuarioId: 999999 });
+        assert.equal(res.status, 404);
+        assert.equal(res.body.message, 'Usuario no encontrado');
     });
 
     it('prestar el mismo libro dos veces da 409 PRESTAMO_DUPLICADO y el stock baja solo 1', async () => {
@@ -394,4 +404,166 @@ describe('Préstamos: validación de ?activos=', () => {
             assert.equal(res.body.errores[0].campo, 'activos');
         });
     }
+});
+
+describe('Préstamos: vencimiento', () => {
+    const DIA_MS = 24 * 60 * 60 * 1000;
+    let autor: { id: number };
+
+    before(async () => {
+        autor = await crearAutor(biblio.token, 'Autor de vencimientos');
+    });
+
+    const nuevoLibro = (titulo: string) =>
+        crearLibro(biblio.token, { titulo, autorId: autor.id, stock: 5 });
+
+    it('un préstamo nuevo vence PRESTAMO_DIAS días después y no figura como vencido', async () => {
+        const l = await nuevoLibro('Vence en plazo');
+        const { body } = await api
+            .post('/prestamos')
+            .set(bearer(ana))
+            .send({ libroId: l.id })
+            .expect(201);
+        const dias =
+            (Date.parse(body.fecha_vencimiento) - Date.parse(body.fecha_prestamo)) / DIA_MS;
+        assert.equal(Math.round(dias), config.prestamoDias);
+        assert.equal(body.vencido, false);
+    });
+
+    it('un préstamo activo con la fecha límite pasada figura como vencido y sale en ?vencidos=true', async () => {
+        const l = await nuevoLibro('Ya vencido');
+        const { body } = await api
+            .post('/prestamos')
+            .set(bearer(beto))
+            .send({ libroId: l.id })
+            .expect(201);
+        await pool.query(
+            `UPDATE prestamos
+             SET fecha_prestamo = NOW() - INTERVAL '30 days', fecha_vencimiento = NOW() - INTERVAL '16 days'
+             WHERE id = $1`,
+            [body.id],
+        );
+
+        const uno = await api.get(`/prestamos/${body.id}`).set(bearer(beto));
+        assert.equal(uno.body.vencido, true);
+
+        const lista = await api.get('/prestamos').query({ vencidos: 'true' }).set(bearer(biblio));
+        assert.equal(lista.status, 200);
+        assert.ok(lista.body.data.map((p: PrestamoApi) => p.id).includes(body.id));
+        assert.ok(lista.body.data.every((p: { vencido: boolean }) => p.vencido === true));
+
+        // un lector con ?vencidos=true ve solo los suyos vencidos
+        const deAna = await api.get('/prestamos').query({ vencidos: 'true' }).set(bearer(ana));
+        assert.ok(!deAna.body.data.map((p: PrestamoApi) => p.id).includes(body.id));
+        const deBeto = await api.get('/prestamos').query({ vencidos: 'true' }).set(bearer(beto));
+        assert.ok(deBeto.body.data.map((p: PrestamoApi) => p.id).includes(body.id));
+
+        // al devolverlo deja de estar vencido
+        const devuelto = await api.patch(`/prestamos/${body.id}/devolver`).set(bearer(biblio));
+        assert.equal(devuelto.body.vencido, false);
+        const despues = await api.get('/prestamos').query({ vencidos: 'true' }).set(bearer(biblio));
+        assert.ok(!despues.body.data.map((p: PrestamoApi) => p.id).includes(body.id));
+    });
+
+    it('?vencidos= con un valor que no es true/false da 400 VALIDACION_FALLIDA', async () => {
+        const res = await api.get('/prestamos').query({ vencidos: 'quizas' }).set(bearer(biblio));
+        assert.equal(res.status, 400);
+        assert.equal(res.body.code, 'VALIDACION_FALLIDA');
+    });
+});
+
+describe('Préstamos: máximo de préstamos activos', () => {
+    let autor: { id: number };
+
+    before(async () => {
+        autor = await crearAutor(biblio.token, 'Autor del límite');
+    });
+
+    // El límite real se sube en helpers.ts para los demás tests; aquí se baja y se restaura.
+    const conLimite = async (max: number, prueba: () => Promise<void>) => {
+        const original = config.prestamosMaxActivos;
+        config.prestamosMaxActivos = max;
+        try {
+            await prueba();
+        } finally {
+            config.prestamosMaxActivos = original;
+        }
+    };
+
+    const librosNuevos = (prefijo: string, cantidad: number) =>
+        Promise.all(
+            Array.from({ length: cantidad }, (_, i) =>
+                crearLibro(biblio.token, {
+                    titulo: `${prefijo} ${i}`,
+                    autorId: autor.id,
+                    stock: 5,
+                }),
+            ),
+        );
+
+    const prestar = (u: Sesion, libroId: number, usuarioId?: number) =>
+        api.post('/prestamos').set(bearer(u)).send({ libroId, usuarioId });
+
+    it('al llegar al máximo el siguiente préstamo da 409 LIMITE_PRESTAMOS y no toca el stock', async () => {
+        const lector = await crearUsuarioConToken('Limitado', 'limitado@correo.com');
+        const [a, b, c] = await librosNuevos('Límite', 3);
+        await conLimite(2, async () => {
+            await prestar(lector, a!.id).expect(201);
+            await prestar(lector, b!.id).expect(201);
+            const res = await prestar(lector, c!.id);
+            assert.equal(res.status, 409);
+            assert.equal(res.body.code, 'LIMITE_PRESTAMOS');
+            assert.equal(await stockDe(c!.id), 5);
+
+            // devolver uno libera un cupo
+            const { body } = await api
+                .get('/prestamos')
+                .query({ usuarioId: lector.id, libroId: a!.id })
+                .set(bearer(biblio));
+            await api
+                .patch(`/prestamos/${body.data[0].id}/devolver`)
+                .set(bearer(biblio))
+                .expect(200);
+            await prestar(lector, c!.id).expect(201);
+        });
+    });
+
+    it('en el máximo, repetir un libro que ya tiene da PRESTAMO_DUPLICADO y no toca el stock', async () => {
+        const lector = await crearUsuarioConToken('Repetido', 'repetido@correo.com');
+        const [a] = await librosNuevos('Límite repetido', 1);
+        await conLimite(1, async () => {
+            await prestar(lector, a!.id).expect(201);
+            const res = await prestar(lector, a!.id);
+            assert.equal(res.status, 409);
+            assert.equal(res.body.code, 'PRESTAMO_DUPLICADO');
+            assert.equal(await stockDe(a!.id), 4);
+        });
+    });
+
+    it('el límite también se aplica cuando un bibliotecario presta a nombre de otro usuario', async () => {
+        const lector = await crearUsuarioConToken('Limitado dos', 'limitado2@correo.com');
+        const [a, b] = await librosNuevos('Límite staff', 2);
+        await conLimite(1, async () => {
+            await prestar(lector, a!.id).expect(201);
+            const res = await prestar(biblio, b!.id, lector.id);
+            assert.equal(res.status, 409);
+            assert.equal(res.body.code, 'LIMITE_PRESTAMOS');
+        });
+    });
+
+    it('concurrencia: 4 préstamos en paralelo con máximo 2 dan dos 201 y dos 409 LIMITE_PRESTAMOS', async () => {
+        const lector = await crearUsuarioConToken('Paralelo', 'paralelo@correo.com');
+        const libros = await librosNuevos('Límite paralelo', 4);
+        await conLimite(2, async () => {
+            const respuestas = await Promise.all(libros.map((l) => prestar(lector, l.id)));
+            assert.deepEqual(respuestas.map((r) => r.status).sort(), [201, 201, 409, 409]);
+            for (const r of respuestas.filter((r) => r.status === 409))
+                assert.equal(r.body.code, 'LIMITE_PRESTAMOS');
+            const { rows } = await pool.query<{ total: number }>(
+                'SELECT COUNT(*)::int AS total FROM prestamos WHERE usuario_id = $1 AND fecha_devolucion IS NULL',
+                [lector.id],
+            );
+            assert.equal(rows[0]?.total, 2);
+        });
+    });
 });

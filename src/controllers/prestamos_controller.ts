@@ -4,9 +4,12 @@ import { usuarioActual } from '../middlewares/auth.js';
 
 //req.query trae lo que va después del ? en la URL.
 export const listar = async (req: Request, res: Response): Promise<void> => {
-    const { activos, usuarioId, libroId, cursor, limite } = req.query;
+    const { activos, vencidos, usuarioId, libroId, cursor, limite } = req.query;
     res.json(
-        await service.listar({ activos, usuarioId, libroId, cursor, limite }, usuarioActual(req)),
+        await service.listar(
+            { activos, vencidos, usuarioId, libroId, cursor, limite },
+            usuarioActual(req),
+        ),
     );
 };
 

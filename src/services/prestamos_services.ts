@@ -3,6 +3,7 @@ import { validarId, parsear } from '../schemas/comunes.js';
 import { esquemaFiltroPrestamos, esquemaLimitePrestamos } from '../schemas/prestamos.js';
 import { decodificarCursor, paginarPorCursor } from '../utils/cursor.js';
 import pool from '../config/db.js';
+import { config } from '../config/env.js';
 import * as librosrepo from '../repositories/libros_repositories.js';
 import * as usuariosrepo from '../repositories/usuarios_repositories.js';
 import * as repo from '../repositories/prestamos_repositories.js';
@@ -18,18 +19,27 @@ export const prestar = async (
     const lid = validarId(libroId, 'libroId');
     const uid = user.rol === 'lector' ? user.id : validarId(usuarioIdBody ?? user.id, 'usuarioId');
 
-    const usuario = await usuariosrepo.buscarPorId(uid);
-    if (!usuario) throw new AppError(404, 'Usuario no encontrado');
-
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        // Turno del usuario (ver bloquearParaPrestar) y luego el límite de préstamos activos
+        if (!(await usuariosrepo.bloquearParaPrestar(client, uid)))
+            throw new AppError(404, 'Usuario no encontrado');
+        const { total, tieneElLibro } = await repo.resumenActivos(client, uid, lid);
+        // Si ya tiene este libro, sigue de largo: uq_prestamo_activo responde PRESTAMO_DUPLICADO
+        if (total >= config.prestamosMaxActivos && !tieneElLibro)
+            throw new AppError(
+                409,
+                `El usuario ya tiene el máximo de ${config.prestamosMaxActivos} préstamos activos; debe devolver alguno antes`,
+                'LIMITE_PRESTAMOS',
+            );
+
         const libro = await librosrepo.bloquearPorId(client, lid);
         if (!libro) throw new AppError(404, 'Libro no encontrado');
         if (libro.stock < 1) throw new AppError(409, 'No hay stock suficiente');
 
         await librosrepo.cambiarStock(client, lid, -1);
-        const { id } = await repo.crear(client, lid, uid);
+        const { id } = await repo.crear(client, lid, uid, config.prestamoDias);
 
         await client.query('COMMIT');
         return repo.buscarPorId(id);
@@ -45,17 +55,18 @@ type FiltroPrestamos = {
     activos?: unknown;
     usuarioId?: unknown;
     libroId?: unknown;
+    vencidos?: unknown;
     cursor?: unknown;
     limite?: unknown;
 };
 
 export const listar = async (
-    { activos, usuarioId, libroId, cursor, limite }: FiltroPrestamos = {},
+    { activos, usuarioId, libroId, vencidos, cursor, limite }: FiltroPrestamos = {},
     user: UsuarioAutenticado,
 ) => {
     const limiteNum = parsear(esquemaLimitePrestamos, limite, 'limite');
     const cursorId = decodificarCursor(cursor);
-    const filtro = parsear(esquemaFiltroPrestamos, { activos, usuarioId, libroId });
+    const filtro = parsear(esquemaFiltroPrestamos, { activos, vencidos, usuarioId, libroId });
 
     // El lector solo ve lo suyo: pedir los préstamos de otro usuario es un 403, no un resultado vacío.
     if (user.rol === 'lector' && filtro.usuarioId !== undefined && filtro.usuarioId !== user.id)
@@ -63,6 +74,7 @@ export const listar = async (
 
     const filas = await repo.listar({
         soloActivos: filtro.activos === true,
+        soloVencidos: filtro.vencidos === true,
         usuarioId: user.rol === 'lector' ? user.id : (filtro.usuarioId ?? null),
         libroId: filtro.libroId ?? null,
         cursorId,
