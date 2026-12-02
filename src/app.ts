@@ -11,6 +11,7 @@ import prestamosRoutes from './routes/prestamos.router.js';
 import authRoutes from './routes/auth.router.js';
 import auditoriaRoutes from './routes/auditoria.router.js';
 import healthRoutes from './routes/health.router.js';
+import configRoutes from './routes/config.router.js';
 import errorHandler from './middlewares/errorHandler.js';
 import { config } from './config/env.js';
 
@@ -66,6 +67,7 @@ app.use('/prestamos', prestamosRoutes);
 app.use('/auth', authRoutes);
 app.use('/auditoria', auditoriaRoutes);
 app.use('/health', healthRoutes);
+app.use('/config', configRoutes);
 
 app.use((_req, res) => {
     res.status(404).json({ code: 'RUTA_NO_ENCONTRADA', message: 'Ruta no encontrada' });

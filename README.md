@@ -376,6 +376,16 @@ Un test (`tests/openapi.test.ts`) comprueba que cada ruta documentada existe en 
 
 ## Endpoints
 
+### Configuración — `/config`
+
+`GET /config` es público (sin token ni rate limiting) y devuelve la política de préstamos que aplica la API, para que un cliente no copie los valores a mano:
+
+```json
+{ "prestamo_dias": 14, "prestamos_max_activos": 3 }
+```
+
+Son `PRESTAMO_DIAS` y `PRESTAMOS_MAX_ACTIVOS`, leídos en cada petición. Cambiarlos en el `.env` requiere reiniciar la API.
+
 ### Health checks — `/health`
 
 Públicos: sin token y sin rate limiting. No muestran detalles internos; el error real queda en los logs.
@@ -734,7 +744,7 @@ src/
     estado.ts         # estado "apagando": lo cambia server.ts y lo lee /health/ready
     redis.ts          # cliente de Redis (opcional, solo si hay REDIS_URL)
   routes/             # define las rutas
-    auditoria.router.ts, auth.router.ts, autores.router.ts, health.router.ts, libros.router.ts, prestamos.router.ts, usuarios.router.ts
+    auditoria.router.ts, auth.router.ts, autores.router.ts, config.router.ts, health.router.ts, libros.router.ts, prestamos.router.ts, usuarios.router.ts
   controllers/        # traduce la petición HTTP a llamadas al service
     auditoria_controller.ts, auth_controller.ts, autores_controller.ts, libros_controller.ts, prestamos_controller.ts, usuarios_controller.ts
   services/           # reglas de negocio; validan la entrada con los esquemas
@@ -762,7 +772,7 @@ src/
     contexto.ts       # contextoDe: IP y X-Request-Id de la petición, para la auditoría
     cursor.ts         # cursor opaco y paginarPorCursor (préstamos y auditoría)
 tests/                # tests con node:test y Supertest contra la base de prueba
-  helpers.ts, almacen-limites.test.ts, auth.test.ts, autores.test.ts, health.test.ts, libros.test.ts,
+  helpers.ts, almacen-limites.test.ts, auth.test.ts, autores.test.ts, config.test.ts, health.test.ts, libros.test.ts,
   prestamos.test.ts, seguridad.test.ts, sesiones.test.ts, usuarios.test.ts, auditoria.test.ts, esquema.test.ts, migraciones.test.ts,
   openapi.test.ts
 .github/workflows/ci.yml  # integración continua (GitHub Actions) con PostgreSQL y Redis
