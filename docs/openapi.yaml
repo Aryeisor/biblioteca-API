@@ -60,8 +60,8 @@ info:
     ## Préstamos
 
     Cada préstamo vence a los 14 días (`PRESTAMO_DIAS`) y un usuario puede tener como máximo 3 préstamos sin devolver
-    (`PRESTAMOS_MAX_ACTIVOS`); el siguiente da `409 LIMITE_PRESTAMOS`. Son valores de configuración del servidor:
-    la API no los expone.
+    (`PRESTAMOS_MAX_ACTIVOS`); el siguiente da `409 LIMITE_PRESTAMOS`. Son valores de configuración del servidor
+    y se leen de `GET /config`.
 
     Las fechas son ISO 8601 en UTC (`2026-11-30T15:00:00.000Z`).
 
@@ -82,6 +82,8 @@ tags:
     description: Un lector solo ve y crea los suyos; devolver es de bibliotecario o admin.
   - name: Auditoría
     description: Registro de acciones sensibles. Solo admin.
+  - name: Configuración
+    description: Política de préstamos del servidor, pública.
   - name: Salud
     description: Comprobaciones para el balanceador o el orquestador.
 
@@ -932,6 +934,22 @@ paths:
         '403':
           $ref: '#/components/responses/Prohibido'
 
+  /config:
+    get:
+      tags: [Configuración]
+      operationId: obtenerConfiguracion
+      summary: Política de préstamos (plazo y máximo de préstamos activos)
+      description: |
+        Pública. Sirve para mostrar "te quedan N préstamos" o el plazo de devolución sin copiar los valores en el
+        cliente. Son los mismos valores que aplica la API (`PRESTAMO_DIAS` y `PRESTAMOS_MAX_ACTIVOS`).
+      responses:
+        '200':
+          description: Política vigente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Configuracion'
+
   /health:
     get:
       tags: [Salud]
@@ -1416,6 +1434,18 @@ components:
             $ref: '#/components/schemas/EntradaAuditoria'
         paginacion:
           $ref: '#/components/schemas/PaginacionCursor'
+    Configuracion:
+      type: object
+      required: [prestamo_dias, prestamos_max_activos]
+      properties:
+        prestamo_dias:
+          type: integer
+          description: Días que dura un préstamo hasta su `fecha_vencimiento`
+          example: 14
+        prestamos_max_activos:
+          type: integer
+          description: Máximo de préstamos sin devolver por usuario (el siguiente da `409 LIMITE_PRESTAMOS`)
+          example: 3
     EstadoSalud:
       type: object
       required: [status]
