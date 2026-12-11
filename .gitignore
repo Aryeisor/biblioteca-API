@@ -2,6 +2,7 @@ node_modules
 dist
 .env
 .env.test
+.env.e2e
 .claude
 .md
 redoc-static.html
