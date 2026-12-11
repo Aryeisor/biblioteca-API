@@ -2,6 +2,32 @@
 
 API REST para gestionar una biblioteca: autores, libros, usuarios y préstamos. Hecha con Node.js, TypeScript, Express 5 y PostgreSQL.
 
+[![CI](https://github.com/Aryeisor/biblioteca-API/actions/workflows/ci.yml/badge.svg)](https://github.com/Aryeisor/biblioteca-API/actions/workflows/ci.yml)
+
+**Frontend:** [biblioteca-web](https://github.com/Aryeisor/biblioteca-web) ("Nexo Literario", Next.js 16 + React 19), que consume esta API y la prueba de punta a punta en su CI.
+
+### En resumen
+
+- **Sesiones como en producción:** access token JWT de 15 minutos más refresh token **rotativo** en cookie `httpOnly`, con detección de reuso (si un token robado se usa dos veces, se cierra toda la familia de sesiones).
+- **Préstamos sin condiciones de carrera:** transacciones con `SELECT ... FOR UPDATE`, `CHECK` de stock e índice único parcial de "un préstamo activo por libro y persona". Hay una prueba de concurrencia que lo demuestra.
+- **Seguridad en capas:** RBAC en cada ruta y reglas de propiedad (anti-IDOR) en los services, rate limiting por IP y por email en Redis, login de tiempo constante contra la enumeración de usuarios, helmet y CORS con lista cerrada.
+- **Auditoría** de solo escritura (logins, cambios de rol, borrados) escrita en la misma transacción que el cambio.
+- **Base de datos construida solo con migraciones versionadas** (ejecutor propio con huella y bloqueo) y SQL parametrizado; Drizzle solo donde simplifica.
+- **Contrato OpenAPI** (31 operaciones) del que el frontend genera sus tipos, con un test que comprueba que cada ruta documentada existe.
+- **Más de 200 pruebas** con `node:test` y Supertest contra PostgreSQL real, en CI con PostgreSQL y Redis, más una base `biblioteca_e2e` con datos fijos para las pruebas del frontend.
+
+```mermaid
+flowchart LR
+    W[biblioteca-web<br/>Next.js] -- HTTPS + Bearer --> R
+    subgraph API [biblioteca-API · Express 5]
+        R[routes<br/>authenticate · authorize · rate limit] --> C[controllers]
+        C --> S[services<br/>reglas de negocio y propiedad]
+        S --> Rp[repositories<br/>SQL parametrizado · Drizzle]
+    end
+    Rp --> PG[(PostgreSQL 17)]
+    R --> RD[(Redis 7<br/>contadores)]
+```
+
 ## Tecnologías
 
 Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
@@ -849,8 +875,16 @@ Qué se aplicó en cada fase del proyecto y dónde verlo en este README.
 - **Evaluación de un ORM:** experimento con Drizzle en el repositorio de autores, sobre el `Pool` de `pg` existente. Decisión: adoptarlo en las consultas simples y dejar en SQL a mano las de préstamos, usuarios, sesiones y auditoría, que usan CTE con bloqueo, window functions o transacciones explícitas ([ver](docs/evaluacion-orm.md))
 - **Drizzle en libros:** `buscarPorId`, `crear`, `actualizar`, `eliminar` y `actualizarStock` usan Drizzle; `listar` (`COUNT(*) OVER()`) y los bloqueos de stock con `FOR UPDATE` siguen en SQL. Pruebas nuevas de PUT y DELETE
 
+### Fase 3: contrato para el frontend ✅
+
+- **Errores por campo** (`errores[]` en los 400), `GET /auth/me`, autores paginados con búsqueda, filtros y orden en libros, búsqueda de usuarios sin tildes
+- **Vencimiento de préstamos** (`fecha_vencimiento`, `vencido`), límite de préstamos activos por persona y `GET /config` público con la política
+- **OpenAPI** en `docs/openapi.yaml` con un test que comprueba que cada ruta documentada existe
+- **Base E2E:** `npm run db:e2e` recrea `biblioteca_e2e` con datos fijos para las pruebas de punta a punta del frontend; se niega a correr si la base no termina en `_e2e`
+
 ## Próximos pasos
 
 - [ ] Que `Autor` y `Libro` pasen a ser los tipos inferidos del esquema, para tener una sola definición
 - [ ] Despliegue continuo: hoy el CI valida el código pero no lo publica
-- [ ] Frontend con React y Next.js que consuma la API (access token en memoria y refresh token en la cookie)
+- [x] Frontend con React y Next.js que consuma la API: [biblioteca-web](https://github.com/Aryeisor/biblioteca-web)
+- [ ] `actor_nombre` y `objetivo_nombre` en `GET /auditoria` (hoy el frontend pide cada nombre por separado)
