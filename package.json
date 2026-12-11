@@ -7,9 +7,11 @@
   "scripts": {
     "dev": "tsx watch src/server.ts | pino-pretty",
     "start": "node dist/server.js",
+    "start:e2e": "node --env-file=.env.e2e dist/server.js",
     "db:migrar": "tsx src/migraciones/cli.ts",
     "db:estado": "tsx src/migraciones/cli.ts estado",
     "db:init:test": "tsx db/init-test.ts",
+    "db:e2e": "tsx db/e2e.ts",
     "test": "node --env-file=.env.test --import tsx --test --test-concurrency=1 \"tests/**/*.test.ts\"",
     "lint": "eslint .",
     "format": "prettier --write .",
