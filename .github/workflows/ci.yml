@@ -25,7 +25,8 @@ jobs:
     # PostgreSQL real para los tests (el mismo motor que en producción, no un mock).
     services:
       postgres:
-        image: postgres:17-alpine
+        # Espejo oficial en ECR Public: Docker Hub rechazaba las descargas anónimas del runner (dic 2026)
+        image: public.ecr.aws/docker/library/postgres:17-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_ci
@@ -39,7 +40,8 @@ jobs:
           --health-retries 10
 
       redis:
-        image: redis:7-alpine
+        # Espejo oficial en ECR Public (ver nota en postgres)
+        image: public.ecr.aws/docker/library/redis:7-alpine
         ports:
           - 6379:6379
         options: >-
