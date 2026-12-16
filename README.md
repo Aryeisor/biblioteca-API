@@ -626,7 +626,7 @@ Registro de lo que ocurre en torno a la seguridad. Solo lo ve el `admin`.
 
 Parámetros opcionales (en la URL): `accion` (una de las de la tabla de abajo), `actorId` (quién lo hizo), `limite` (1 a 200, por defecto 50) y `cursor` (el `siguienteCursor` de la respuesta anterior). La respuesta es `{ "data": [...], "paginacion": { "limite": 50, "siguienteCursor": "..." } }`. Un filtro inválido responde `400`.
 
-Cada entrada trae `id`, `creado_en`, `accion`, `actor_id`, `objetivo_id`, `ip`, `request_id` (el `X-Request-Id` de la petición: sirve para encontrar los logs de esa misma petición) y `detalle`.
+Cada entrada trae `id`, `creado_en`, `accion`, `actor_id`, `actor_nombre`, `objetivo_id`, `objetivo_nombre` (los nombres actuales, con `LEFT JOIN` a `usuarios`: son `null` si no hay actor/objetivo o el usuario ya fue eliminado), `ip`, `request_id` (el `X-Request-Id` de la petición: sirve para encontrar los logs de esa misma petición) y `detalle`.
 
 **Qué se audita:**
 
