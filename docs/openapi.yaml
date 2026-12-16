@@ -1334,7 +1334,19 @@ components:
         - usuario_eliminado
     EntradaAuditoria:
       type: object
-      required: [id, creado_en, accion, actor_id, objetivo_id, ip, request_id, detalle]
+      required:
+        [
+          id,
+          creado_en,
+          accion,
+          actor_id,
+          actor_nombre,
+          objetivo_id,
+          objetivo_nombre,
+          ip,
+          request_id,
+          detalle,
+        ]
       properties:
         id:
           type: integer
@@ -1347,10 +1359,18 @@ components:
           type: integer
           nullable: true
           description: Quién lo hizo (null = nadie autenticado, p. ej. un login fallido)
+        actor_nombre:
+          type: string
+          nullable: true
+          description: Nombre actual del actor. null si no hay actor o el usuario ya fue eliminado
         objetivo_id:
           type: integer
           nullable: true
           description: Sobre quién
+        objetivo_nombre:
+          type: string
+          nullable: true
+          description: Nombre actual del objetivo. null si no hay objetivo o el usuario ya fue eliminado
         ip:
           type: string
           nullable: true

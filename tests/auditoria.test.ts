@@ -315,4 +315,60 @@ describe('GET /auditoria', () => {
             400,
         );
     });
+    it('trae el nombre del actor y del objetivo', async () => {
+        const admin = await crearUsuarioConToken('Admin Nombres', correo(), PASSWORD, 'admin');
+        const lector = await crearUsuarioConToken('Lector Nombres', correo(), PASSWORD);
+        await api
+            .patch(`/usuarios/${lector.id}/rol`)
+            .set('Authorization', `Bearer ${admin.token}`)
+            .send({ rol: 'bibliotecario' })
+            .expect(200);
+
+        const res = await api
+            .get('/auditoria?accion=rol_cambiado')
+            .set('Authorization', `Bearer ${admin.token}`);
+
+        const entrada = res.body.data.find(
+            (e: { objetivo_id: number }) => e.objetivo_id === lector.id,
+        );
+        assert.ok(entrada);
+        assert.equal(entrada.actor_nombre, 'Admin Nombres');
+        assert.equal(entrada.objetivo_nombre, 'Lector Nombres');
+    });
+    it('sin actor, actor_nombre es null y la fila sigue apareciendo (LEFT JOIN)', async () => {
+        const admin = await crearUsuarioConToken('Admin Sin Actor', correo(), PASSWORD, 'admin');
+        await api
+            .post('/auth/login')
+            .send({ email: 'no-existe-nombres@correo.com', password: PASSWORD })
+            .expect(401);
+
+        const res = await api
+            .get('/auditoria?accion=login_fallido')
+            .set('Authorization', `Bearer ${admin.token}`);
+
+        const entrada = res.body.data.find(
+            (e: { detalle: { motivo: string } }) => e.detalle.motivo === 'usuario_inexistente',
+        );
+        assert.ok(entrada);
+        assert.equal(entrada.actor_id, null);
+        assert.equal(entrada.actor_nombre, null);
+    });
+    it('un usuario borrado conserva el id pero ya no tiene nombre', async () => {
+        const admin = await crearUsuarioConToken('Admin Borrado', correo(), PASSWORD, 'admin');
+        const lector = await crearUsuarioConToken('Lector Borrado', correo(), PASSWORD);
+        await api
+            .delete(`/usuarios/${lector.id}`)
+            .set('Authorization', `Bearer ${admin.token}`)
+            .expect(204);
+
+        const res = await api
+            .get('/auditoria?accion=usuario_eliminado')
+            .set('Authorization', `Bearer ${admin.token}`);
+
+        const entrada = res.body.data.find(
+            (e: { objetivo_id: number }) => e.objetivo_id === lector.id,
+        );
+        assert.ok(entrada);
+        assert.equal(entrada.objetivo_nombre, null);
+    });
 });
