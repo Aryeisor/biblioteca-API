@@ -93,7 +93,9 @@ export type EntradaAuditoria = {
     creado_en: Date;
     accion: AccionAuditoria;
     actor_id: number | null;
+    actor_nombre: string | null;
     objetivo_id: number | null;
+    objetivo_nombre: string | null;
     ip: string | null;
     request_id: string | null;
     detalle: DetalleAuditoria;

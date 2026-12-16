@@ -29,21 +29,29 @@ export const listar = async (
     const params: unknown[] = [];
     if (accion !== null) {
         params.push(accion);
-        condiciones.push(`accion = $${params.length}`);
+        condiciones.push(`a.accion = $${params.length}`);
     }
     if (actorId !== null) {
         params.push(actorId);
-        condiciones.push(`actor_id = $${params.length}`);
+        condiciones.push(`a.actor_id = $${params.length}`);
     }
     if (cursorId !== null) {
         params.push(cursorId);
-        condiciones.push(`id < $${params.length}`);
+        condiciones.push(`a.id < $${params.length}`);
     }
     const where = condiciones.length ? `WHERE ${condiciones.join(' AND ')}` : '';
     params.push(limite + 1);
     const { rows } = await pool.query<EntradaAuditoria>(
-        `SELECT id, creado_en, accion, actor_id, objetivo_id, ip, request_id, detalle
-         FROM audit_log ${where} ORDER BY id DESC LIMIT $${params.length}`,
+        `SELECT a.id, a.creado_en, a.accion,
+                a.actor_id, ua.nombre AS actor_nombre,
+                a.objetivo_id, uo.nombre AS objetivo_nombre,
+                a.ip, a.request_id, a.detalle
+         FROM audit_log a
+         LEFT JOIN usuarios ua ON ua.id = a.actor_id
+         LEFT JOIN usuarios uo ON uo.id = a.objetivo_id
+         ${where}
+         ORDER BY a.id DESC
+         LIMIT $${params.length}`,
         params,
     );
     return rows;
