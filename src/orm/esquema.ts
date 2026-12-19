@@ -1,4 +1,4 @@
-import { integer, pgTable, timestamp, varchar } from 'drizzle-orm/pg-core';
+import { integer, pgTable, timestamp, varchar, text } from 'drizzle-orm/pg-core';
 
 // ESQUEMA SOLO PARA TIPOS (PR 6: autores, PR 7: libros).
 // La fuente de verdad sigue siendo db/migrations/*.sql: Drizzle NO crea ni modifica tablas aquí.
@@ -28,4 +28,5 @@ export const libros = pgTable('libros', {
     isbn: varchar('isbn', { length: 20 }), // admite NULL
     autor_id: integer('autor_id').notNull(),
     stock: integer('stock').notNull().default(0),
+    descripcion: text('descripcion'),
 });

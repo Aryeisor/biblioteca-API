@@ -28,6 +28,13 @@ export const esquemaLibro = z.object(
             .transform((valor) => valor || null),
         stock: esquemaStock.default(0),
         autorId: esquemaId('autorId'),
+        descripcion: z
+            .string('La descripción debe ser texto')
+            .trim()
+            .max(2000, 'La descripción no puede superar 2000 caracteres')
+            .refine((v) => !v.includes('\0'), 'La descripción tiene caracteres no válidos')
+            .nullish()
+            .transform((valor) => (valor === undefined ? undefined : valor || null)),
     },
     ERROR_CUERPO,
 );

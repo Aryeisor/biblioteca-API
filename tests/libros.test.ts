@@ -441,3 +441,73 @@ describe('Parámetros vacíos en la query: equivalen a no enviarlos', () => {
         assert.equal(res.body.errores[0].campo, 'autorId');
     });
 });
+
+describe('Libros: descripción', () => {
+    const nuevo = (extra: object = {}) =>
+        api
+            .post('/libros')
+            .set(auth())
+            .send({ titulo: 'Con descripción', autorId: autor.id, ...extra });
+
+    it('POST con descripción da 201 y la devuelve; GET /:id la trae; GET /libros no', async () => {
+        const creado = await nuevo({ descripcion: 'Una novela breve.' });
+        assert.equal(creado.status, 201);
+        assert.equal(creado.body.descripcion, 'Una novela breve.');
+
+        const detalle = await api.get(`/libros/${creado.body.id}`);
+        assert.equal(detalle.body.descripcion, 'Una novela breve.');
+
+        const lista = await api.get('/libros');
+        assert.ok(lista.body.data.length > 0);
+        for (const l of lista.body.data) assert.ok(!('descripcion' in l));
+    });
+
+    it('POST sin descripción da descripcion: null', async () => {
+        const res = await nuevo();
+        assert.equal(res.status, 201);
+        assert.equal(res.body.descripcion, null);
+    });
+
+    it('PUT sin el campo conserva la descripción', async () => {
+        const { body } = await nuevo({ descripcion: 'Se queda' });
+        const res = await api
+            .put(`/libros/${body.id}`)
+            .set(auth())
+            .send({ titulo: 'Editado', autorId: autor.id });
+        assert.equal(res.status, 200);
+        assert.equal(res.body.titulo, 'Editado');
+        assert.equal(res.body.descripcion, 'Se queda');
+    });
+
+    for (const vacio of [null, '']) {
+        it(`PUT con descripcion ${JSON.stringify(vacio)} la borra`, async () => {
+            const { body } = await nuevo({ descripcion: 'Se borra' });
+            const res = await api
+                .put(`/libros/${body.id}`)
+                .set(auth())
+                .send({ titulo: 'Editado', autorId: autor.id, descripcion: vacio });
+            assert.equal(res.status, 200);
+            assert.equal(res.body.descripcion, null);
+        });
+    }
+
+    it('PATCH /stock devuelve el detalle con la descripción', async () => {
+        const { body } = await nuevo({ descripcion: 'Persistente' });
+        const res = await api.patch(`/libros/${body.id}/stock`).set(auth()).send({ stock: 4 });
+        assert.equal(res.status, 200);
+        assert.equal(res.body.descripcion, 'Persistente');
+    });
+
+    it('más de 2000 caracteres da 400; exactamente 2000 pasa', async () => {
+        const largo = await nuevo({ descripcion: 'a'.repeat(2001) });
+        assert.equal(largo.status, 400);
+        assert.equal(largo.body.code, 'VALIDACION_FALLIDA');
+        assert.equal((await nuevo({ descripcion: 'a'.repeat(2000) })).status, 201);
+    });
+
+    it('una descripción con \\u0000 da 400, no 500', async () => {
+        const res = await nuevo({ descripcion: 'a\u0000b' });
+        assert.equal(res.status, 400);
+        assert.equal(res.body.code, 'VALIDACION_FALLIDA');
+    });
+});
