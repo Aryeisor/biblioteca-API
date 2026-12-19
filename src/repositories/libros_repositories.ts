@@ -1,9 +1,16 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { PoolClient } from 'pg';
 import pool from '../config/db.js';
 import { db } from '../orm/cliente.js';
-import { autores, libros } from '../orm/esquema.js';
-import type { FilaConTotal, Id, Libro, LibroBloqueado, LibroDetalle } from '../types/dominio.js';
+import { autores, libro_generos, libros } from '../orm/esquema.js';
+import type {
+    FilaConTotal,
+    GeneroLibro,
+    Id,
+    Libro,
+    LibroBloqueado,
+    LibroDetalle,
+} from '../types/dominio.js';
 import type { DatosLibro, FiltroLibros } from '../schemas/libros.js';
 import { patronContiene } from '../utils/busqueda.js';
 import { primeraFila } from '../utils/filas.js';
@@ -21,6 +28,14 @@ const columnasLibro = {
     stock: libros.stock,
     autor_id: libros.autor_id,
     autor: autores.nombre,
+    // Subconsulta y no JOIN: un libro con 3 géneros saldría en 3 filas. "libros"."id" a mano (no ${libros.id}) para
+    // no depender de cómo Drizzle califica las columnas. COALESCE: sin géneros daría null y la API promete [].
+    // El driver pg convierte json a arreglo de JavaScript solo.
+    generos: sql<
+        GeneroLibro[]
+    >`COALESCE((SELECT json_agg(json_build_object('id', g.id, 'nombre', g.nombre) ORDER BY g.nombre, g.id)
+        FROM libro_generos lg JOIN generos g ON g.id = lg.genero_id
+        WHERE lg.libro_id = "libros"."id"), '[]'::json)`,
 };
 
 const columnasDetalle = { ...columnasLibro, descripcion: libros.descripcion };
@@ -61,6 +76,11 @@ export const listar = async (
     if (filtro.autorId !== undefined) condiciones.push(`l.autor_id = ${agregar(filtro.autorId)}`);
     if (filtro.disponible !== undefined)
         condiciones.push(filtro.disponible ? 'l.stock > 0' : 'l.stock = 0');
+    // EXISTS y no JOIN: no multiplica filas (COUNT(*) OVER() seguiría correcto)
+    if (filtro.genero !== undefined)
+        condiciones.push(
+            `EXISTS (SELECT 1 FROM libro_generos lg WHERE lg.libro_id = l.id AND lg.genero_id = ${agregar(filtro.genero)})`,
+        );
 
     const where = condiciones.length ? `WHERE ${condiciones.join(' AND ')}` : '';
     const direccion = filtro.direccion === 'desc' ? 'DESC' : 'ASC';
@@ -68,6 +88,9 @@ export const listar = async (
 
     const { rows } = await pool.query<FilaConTotal<Libro>>(
         `SELECT l.id, l.titulo, l.isbn, l.stock, l.autor_id, a.nombre AS autor,
+            COALESCE((SELECT json_agg(json_build_object('id', g.id, 'nombre', g.nombre) ORDER BY g.nombre, g.id)
+                      FROM libro_generos lg JOIN generos g ON g.id = lg.genero_id
+                      WHERE lg.libro_id = l.id), '[]'::json) AS generos,
             COUNT(*) OVER() AS total
      FROM libros l
      JOIN autores a ON a.id = l.autor_id
@@ -89,31 +112,51 @@ export const buscarPorId = async (id: number): Promise<LibroDetalle | undefined>
     return libro;
 };
 
+// El libro y sus géneros se escriben juntos: o quedan los dos o ninguno (transacción).
+// generoIds NO va al values()/set() de libros: esa columna no existe. insert().values([]) falla en Drizzle,
+// por eso se protege el caso vacío.
 export const crear = async ({
     titulo,
     isbn,
     autorId,
     stock,
     descripcion,
-}: DatosLibro): Promise<Id> => {
-    const filas = await db
-        .insert(libros)
-        .values({ titulo, isbn, autor_id: autorId, stock, descripcion })
-        .returning({ id: libros.id });
-    return primeraFila(filas, 'INSERT libros');
-};
+    generoIds,
+}: DatosLibro): Promise<Id> =>
+    db.transaction(async (tx) => {
+        const filas = await tx
+            .insert(libros)
+            .values({ titulo, isbn, autor_id: autorId, stock, descripcion })
+            .returning({ id: libros.id });
+        const libro = primeraFila(filas, 'INSERT libros');
+        if (generoIds?.length)
+            await tx
+                .insert(libro_generos)
+                .values(generoIds.map((genero_id) => ({ libro_id: libro.id, genero_id })));
+        return libro;
+    });
 
+// El UPDATE va primero a propósito: toma un bloqueo sobre la fila del libro hasta el COMMIT, así dos PUT
+// simultáneos del mismo libro hacen fila y no chocan al reinsertar los géneros. Si no hay fila (404),
+// se sale sin tocar géneros. generoIds undefined = conserva; [] = los quita; arreglo = reemplaza.
 export const actualizar = async (
     id: number,
-    { titulo, isbn, autorId, stock, descripcion }: DatosLibro,
-): Promise<Id | undefined> => {
-    const [fila] = await db
-        .update(libros)
-        .set({ titulo, isbn, autor_id: autorId, stock, descripcion })
-        .where(eq(libros.id, id))
-        .returning({ id: libros.id });
-    return fila;
-};
+    { titulo, isbn, autorId, stock, descripcion, generoIds }: DatosLibro,
+): Promise<Id | undefined> =>
+    db.transaction(async (tx) => {
+        const [fila] = await tx
+            .update(libros)
+            .set({ titulo, isbn, autor_id: autorId, stock, descripcion })
+            .where(eq(libros.id, id))
+            .returning({ id: libros.id });
+        if (!fila || generoIds === undefined) return fila;
+        await tx.delete(libro_generos).where(eq(libro_generos.libro_id, id));
+        if (generoIds.length)
+            await tx
+                .insert(libro_generos)
+                .values(generoIds.map((genero_id) => ({ libro_id: id, genero_id })));
+        return fila;
+    });
 
 export const eliminar = async (id: number): Promise<boolean> => {
     const filas = await db.delete(libros).where(eq(libros.id, id)).returning({ id: libros.id });
