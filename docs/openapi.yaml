@@ -484,7 +484,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Libro'
+                $ref: '#/components/schemas/LibroDetalle'
         '400':
           $ref: '#/components/responses/Validacion'
         '401':
@@ -506,11 +506,11 @@ paths:
       summary: Obtiene un libro
       responses:
         '200':
-          description: El libro
+          description: El libro, con su descripción
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Libro'
+                $ref: '#/components/schemas/LibroDetalle'
         '400':
           $ref: '#/components/responses/Validacion'
         '404':
@@ -521,7 +521,8 @@ paths:
       summary: Reemplaza todos los campos de un libro
       description: |
         Requiere bibliotecario o admin. Es un reemplazo completo: un `isbn` ausente queda en `null` y un
-        `stock` ausente queda en 0. Para cambiar solo el stock usa `PATCH /libros/{id}/stock`.
+        `stock` ausente queda en 0. La excepción es `descripcion`: ausente conserva la que había, y
+        `null` o `""` la borra. Para cambiar solo el stock usa `PATCH /libros/{id}/stock`.
       security:
         - bearerAuth: []
       requestBody:
@@ -536,7 +537,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Libro'
+                $ref: '#/components/schemas/LibroDetalle'
         '400':
           $ref: '#/components/responses/Validacion'
         '401':
@@ -590,7 +591,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Libro'
+                $ref: '#/components/schemas/LibroDetalle'
         '400':
           $ref: '#/components/responses/Validacion'
         '401':
@@ -1253,6 +1254,18 @@ components:
         autor:
           type: string
           description: Nombre del autor
+    # Solo lo devuelven el detalle (GET /libros/{id}) y las escrituras; el listado usa Libro.
+    LibroDetalle:
+      allOf:
+        - $ref: '#/components/schemas/Libro'
+        - type: object
+          required: [descripcion]
+          properties:
+            descripcion:
+              type: string
+              nullable: true
+              maxLength: 2000
+              description: Texto plano (no HTML). null si el libro no tiene descripción.
     LibroEntrada:
       type: object
       required: [titulo, autorId]
@@ -1265,6 +1278,13 @@ components:
           nullable: true
           maxLength: 20
           description: Opcional y único. Vacío o ausente se guarda como null.
+        descripcion:
+          type: string
+          nullable: true
+          maxLength: 2000
+          description: |
+            Opcional, texto plano, máximo 2000 caracteres (se recorta; no admite el carácter nulo).
+            Ausente: en POST queda null y en PUT conserva la descripción actual. `null` o `""`: la borra.
         autorId:
           type: integer
           minimum: 1

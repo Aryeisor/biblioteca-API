@@ -464,13 +464,13 @@ Reglas: `nombre` obligatorio (máx. 100 caracteres).
 | GET    | `/libros`                    | Lista los libros paginados (con nombre del autor) | —                                                                                          |
 | GET    | `/libros?q=borges`           | Busca en título, autor e ISBN (ver filtros)       | —                                                                                          |
 | GET    | `/libros?pagina=2&limite=10` | Página concreta (se combina con los filtros)      | —                                                                                          |
-| GET    | `/libros/:id`                | Obtiene un libro                                  | —                                                                                          |
+| GET    | `/libros/:id`                | Obtiene un libro (con su `descripcion`)           | —                                                                                          |
 | POST   | `/libros`                    | Crea un libro                                     | `{ "titulo": "Cien años de soledad", "isbn": "978-0307474728", "autorId": 1, "stock": 3 }` |
 | PUT    | `/libros/:id`                | Actualiza un libro                                | Igual que POST                                                                             |
 | PATCH  | `/libros/:id/stock`          | Cambia solo el stock del libro                    | `{ "stock": 5 }`                                                                           |
 | DELETE | `/libros/:id`                | Elimina un libro                                  | —                                                                                          |
 
-Reglas: `titulo` obligatorio (máx. 200 caracteres); `isbn` opcional y único (máx. 20); `autorId` debe existir (si no, 404); `stock` entero ≥ 0, por defecto 0 (en el PATCH es obligatorio).
+Reglas: `titulo` obligatorio (máx. 200 caracteres); `isbn` opcional y único (máx. 20); `autorId` debe existir (si no, 404); `stock` entero ≥ 0, por defecto 0 (en el PATCH es obligatorio); `descripcion` opcional, texto plano de máx. 2000 caracteres. La devuelven `GET /libros/:id`, `POST`, `PUT` y `PATCH /libros/:id/stock`, pero no el listado `GET /libros`. Ausente no la toca (en el `PUT` conserva la actual; en el `POST` queda `null`); `null` o `""` la borra.
 
 #### Filtros, búsqueda y orden de `GET /libros`
 
