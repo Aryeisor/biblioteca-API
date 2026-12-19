@@ -35,6 +35,14 @@ export const esquemaLibro = z.object(
             .refine((v) => !v.includes('\0'), 'La descripción tiene caracteres no válidos')
             .nullish()
             .transform((valor) => (valor === undefined ? undefined : valor || null)),
+        // ausente = conserva los géneros; [] = los quita todos; un arreglo = reemplaza el conjunto.
+        // Sin .default: ausente y vacío NO son lo mismo. Los repetidos se quitan para que [2, 2] no choque
+        // con la clave primaria de libro_generos (sería un 409 confuso).
+        generoIds: z
+            .array(esquemaId('generoId'), 'generoIds debe ser un arreglo de ids')
+            .max(10, 'Un libro puede tener como máximo 10 géneros')
+            .transform((ids) => [...new Set(ids)])
+            .optional(),
     },
     ERROR_CUERPO,
 );
@@ -55,7 +63,7 @@ export const esquemaStockObligatorio = z
 // cerrada: lo que escribe el cliente nunca se pega en el ORDER BY.
 export const ORDENES_LIBRO = ['id', 'titulo', 'autor', 'stock'] as const;
 
-// GET /libros?titulo=&q=&isbn=&autorId=&disponible=&ordenar=&direccion=
+// GET /libros?titulo=&q=&isbn=&autorId=&genero=&disponible=&ordenar=&direccion=
 // (un filtro repetido, ej. ?q=a&q=b, llega como arreglo: se rechaza con 400)
 export const esquemaFiltroLibros = z.object(
     {
@@ -64,6 +72,7 @@ export const esquemaFiltroLibros = z.object(
         q: textoFiltro('q'),
         isbn: textoFiltro('isbn'),
         autorId: vacioComoAusente(esquemaId('autorId').optional()),
+        genero: vacioComoAusente(esquemaId('genero').optional()),
         disponible: booleanoFiltro('disponible'),
         ordenar: vacioComoAusente(
             z.enum(ORDENES_LIBRO, `ordenar debe ser: ${ORDENES_LIBRO.join(', ')}`).default('id'),
