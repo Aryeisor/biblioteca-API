@@ -9,6 +9,8 @@ import {
     crearLibro,
     type AutorApi,
 } from './helpers.js';
+import pool from '../src/config/db.js';
+import * as repoLibros from '../src/repositories/libros_repositories.js';
 import type { Libro } from '../src/types/dominio.js';
 
 let token: string;
@@ -509,5 +511,161 @@ describe('Libros: descripción', () => {
         const res = await nuevo({ descripcion: 'a\u0000b' });
         assert.equal(res.status, 400);
         assert.equal(res.body.code, 'VALIDACION_FALLIDA');
+    });
+});
+
+describe('Libros: géneros', () => {
+    type Gen = { id: number; nombre: string };
+    let cuento: Gen;
+    let ensayo: Gen;
+    let poesia: Gen;
+
+    before(async () => {
+        const { body } = await api.get('/generos');
+        const por = (n: string): Gen => body.data.find((g: Gen) => g.nombre === n);
+        [cuento, ensayo, poesia] = [por('Cuento'), por('Ensayo'), por('Poesía')];
+    });
+
+    let n = 0;
+    const nuevo = (extra: Record<string, unknown> = {}) =>
+        api
+            .post('/libros')
+            .set(auth())
+            .send({ titulo: `Libro con géneros ${++n}`, autorId: autor.id, ...extra });
+    const contarLibros = async () =>
+        Number((await pool.query('SELECT count(*) FROM libros')).rows[0].count);
+
+    it('POST con dos géneros: 201 con generos ordenados por nombre; detalle y listado los traen', async () => {
+        const res = await nuevo({ generoIds: [poesia.id, cuento.id] });
+        assert.equal(res.status, 201);
+        assert.deepEqual(res.body.generos, [cuento, poesia]);
+
+        const detalle = await api.get(`/libros/${res.body.id}`);
+        assert.deepEqual(detalle.body.generos, [cuento, poesia]);
+
+        const lista = await api.get(`/libros?limite=100`);
+        const enLista = lista.body.data.find((l: { id: number }) => l.id === res.body.id);
+        assert.deepEqual(enLista.generos, [cuento, poesia]);
+    });
+
+    it('POST sin generoIds: generos es [] (arreglo, no null) en detalle y listado', async () => {
+        const res = await nuevo();
+        assert.equal(res.status, 201);
+        assert.deepEqual(res.body.generos, []);
+        const lista = await api.get('/libros?limite=100');
+        const enLista = lista.body.data.find((l: { id: number }) => l.id === res.body.id);
+        assert.deepEqual(enLista.generos, []);
+    });
+
+    describe('PUT', () => {
+        const put = (id: number, extra: Record<string, unknown> = {}) =>
+            api
+                .put(`/libros/${id}`)
+                .set(auth())
+                .send({ titulo: 'Editado', autorId: autor.id, ...extra });
+
+        it('sin generoIds conserva; [] los quita; otro conjunto reemplaza', async () => {
+            const { body } = await nuevo({ generoIds: [cuento.id] });
+
+            assert.deepEqual((await put(body.id)).body.generos, [cuento]);
+            assert.deepEqual(
+                (await put(body.id, { generoIds: [ensayo.id, poesia.id] })).body.generos,
+                [ensayo, poesia],
+            );
+            assert.deepEqual((await put(body.id, { generoIds: [] })).body.generos, []);
+        });
+
+        it('un género inexistente da 404 y deja los géneros como estaban', async () => {
+            const { body } = await nuevo({ generoIds: [cuento.id] });
+            const res = await put(body.id, { generoIds: [999999] });
+            assert.equal(res.status, 404);
+            assert.deepEqual((await api.get(`/libros/${body.id}`)).body.generos, [cuento]);
+        });
+
+        it('un libro inexistente da 404 aunque traiga generoIds', async () => {
+            assert.equal((await put(999999, { generoIds: [cuento.id] })).status, 404);
+        });
+    });
+
+    it('generoIds repetidos: 201 y un solo género', async () => {
+        const res = await nuevo({ generoIds: [cuento.id, cuento.id] });
+        assert.equal(res.status, 201);
+        assert.deepEqual(res.body.generos, [cuento]);
+    });
+
+    it('un género inexistente da 404 y el libro no se crea', async () => {
+        const antes = await contarLibros();
+        const res = await nuevo({ generoIds: [cuento.id, 999999] });
+        assert.equal(res.status, 404);
+        assert.equal(await contarLibros(), antes);
+    });
+
+    it('la escritura es atómica: si falla el género, el libro tampoco queda (sin pasar por el servicio)', async () => {
+        const antes = await contarLibros();
+        await assert.rejects(() =>
+            repoLibros.crear({
+                titulo: 'Atómico',
+                isbn: null,
+                autorId: autor.id,
+                stock: 0,
+                descripcion: undefined,
+                generoIds: [999999],
+            }),
+        );
+        assert.equal(await contarLibros(), antes);
+    });
+
+    for (const [caso, generoIds] of [
+        ['no es un arreglo', 'abc'],
+        ['trae el id 0', [0]],
+        ['trae un id no numérico', ['x']],
+        ['tiene más de 10', Array.from({ length: 11 }, (_, i) => i + 1)],
+    ] as const) {
+        it(`generoIds inválido (${caso}) da 400`, async () => {
+            const res = await nuevo({ generoIds });
+            assert.equal(res.status, 400);
+            assert.equal(res.body.code, 'VALIDACION_FALLIDA');
+        });
+    }
+
+    describe('filtro ?genero=', () => {
+        it('devuelve solo los de ese género; un libro con dos aparece una vez y el total es correcto', async () => {
+            const a = (await nuevo({ titulo: 'Filtro A', generoIds: [ensayo.id, poesia.id] })).body;
+            const b = (await nuevo({ titulo: 'Filtro B', generoIds: [ensayo.id] })).body;
+            const c = (await nuevo({ titulo: 'Filtro C', generoIds: [cuento.id] })).body;
+
+            const res = await api.get(`/libros?genero=${ensayo.id}&ordenar=id`);
+            assert.equal(res.status, 200);
+            assert.deepEqual(
+                res.body.data.map((l: { id: number }) => l.id),
+                [a.id, b.id],
+            );
+            assert.equal(res.body.paginacion.total, 2);
+            assert.ok(!res.body.data.some((l: { id: number }) => l.id === c.id));
+        });
+
+        it('?genero=abc da 400; ?genero= vacío equivale a no filtrar', async () => {
+            assert.equal((await api.get('/libros?genero=abc')).status, 400);
+            const todos = await api.get('/libros');
+            assert.equal(
+                (await api.get('/libros?genero=')).body.paginacion.total,
+                todos.body.paginacion.total,
+            );
+        });
+    });
+
+    it('borrar un libro borra sus filas puente', async () => {
+        const { body } = await nuevo({ generoIds: [cuento.id, poesia.id] });
+        const cuenta = async () =>
+            Number(
+                (
+                    await pool.query('SELECT count(*) FROM libro_generos WHERE libro_id = $1', [
+                        body.id,
+                    ])
+                ).rows[0].count,
+            );
+        assert.equal(await cuenta(), 2);
+        await api.delete(`/libros/${body.id}`).set(auth()).expect(204);
+        assert.equal(await cuenta(), 0);
     });
 });

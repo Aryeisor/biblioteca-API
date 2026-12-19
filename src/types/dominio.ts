@@ -25,6 +25,8 @@ export type FilaConTotal<T> = T & { total: string };
 
 export type Autor = { id: number; nombre: string; created_at: Date };
 
+export type GeneroLibro = { id: number; nombre: string };
+
 export type Libro = {
     id: number;
     titulo: string;
@@ -32,6 +34,7 @@ export type Libro = {
     stock: number;
     autor_id: number;
     autor: string; // nombre del autor (JOIN)
+    generos: GeneroLibro[]; // siempre un arreglo: [] si el libro no tiene géneros
 };
 
 export type LibroDetalle = Libro & { descripcion: string | null };

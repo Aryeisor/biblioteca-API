@@ -60,6 +60,17 @@ const CUENTAS_E2E = [
 
 const AUTORES = ['Gabriel García Márquez', 'Julio Cortázar', 'Jorge Luis Borges', 'Isabel Allende'];
 
+// Géneros de cada libro por título (los ids salen de la migración, por eso se buscan por nombre).
+const GENEROS_LIBRO: Record<string, string[]> = {
+    'Cien años de soledad': ['Realismo mágico', 'Novela histórica'],
+    'El amor en los tiempos del cólera': ['Realismo mágico'],
+    'Crónica de una muerte anunciada': ['Misterio y policial'],
+    Rayuela: ['Clásicos'],
+    Bestiario: ['Cuento', 'Fantasía'],
+    Ficciones: ['Cuento', 'Ciencia ficción'],
+    'El Aleph': ['Cuento'],
+};
+
 // [título, isbn, índice del autor, stock, descripción]. Uno agotado (stock 0) para probar "Agotado" y el filtro.
 // La descripción es opcional (null = libro sin descripción): algunos quedan sin ella para probar ese caso.
 const LIBROS: [string, string, number, number, string | null][] = [
@@ -141,10 +152,18 @@ async function recrearYSembrar(): Promise<void> {
             idsAutores.push(autor.id);
         }
         for (const [titulo, isbn, autor, stock, descripcion] of LIBROS) {
-            await db.query(
-                'INSERT INTO libros (titulo, isbn, autor_id, stock, descripcion) VALUES ($1, $2, $3, $4, $5)',
+            const { rows } = await db.query<{ id: number }>(
+                'INSERT INTO libros (titulo, isbn, autor_id, stock, descripcion) VALUES ($1, $2, $3, $4, $5) RETURNING id',
                 [titulo, isbn, idsAutores[autor], stock, descripcion],
             );
+            // "La casa de los espíritus" queda sin géneros a propósito: prueba el caso generos: []
+            for (const genero of GENEROS_LIBRO[titulo] ?? []) {
+                const r = await db.query(
+                    'INSERT INTO libro_generos (libro_id, genero_id) SELECT $1, id FROM generos WHERE nombre = $2',
+                    [rows[0]?.id, genero],
+                );
+                if (r.rowCount !== 1) throw new Error(`El género "${genero}" no existe`);
+            }
         }
         await db.query('COMMIT');
         console.log(

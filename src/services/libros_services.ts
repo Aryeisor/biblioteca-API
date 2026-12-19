@@ -1,5 +1,6 @@
 import * as repo from '../repositories/libros_repositories.js';
 import * as autoresRepo from '../repositories/autores_repositories.js';
+import * as generosRepo from '../repositories/generos_repositories.js';
 import { AppError } from '../utils/AppError.js';
 import { validarId, parsear } from '../schemas/comunes.js';
 import { esquemaLibro, esquemaStockObligatorio, esquemaFiltroLibros } from '../schemas/libros.js';
@@ -8,6 +9,15 @@ import { paginarOffset, type ParametrosPagina } from '../utils/paginacion.js';
 const verificarAutor = async (autorId: number) => {
     const autor = await autoresRepo.buscarPorId(autorId);
     if (!autor) throw new AppError(404, 'El autor indicado no existe');
+};
+
+// Antes de escribir: así el usuario recibe un 404 claro. La FK de libro_generos queda como red de seguridad
+// (daría 23503 -> 409, un mensaje que no explica nada). Con [] no hay nada que comprobar; los ids ya vienen
+// sin repetidos (Zod), por eso basta comparar cantidades.
+const verificarGeneros = async (generoIds: number[] | undefined) => {
+    if (!generoIds?.length) return;
+    if ((await generosRepo.contarExistentes(generoIds)) !== generoIds.length)
+        throw new AppError(404, 'Algún género indicado no existe');
 };
 
 export const actualizarStock = async (id: unknown, stock: unknown) => {
@@ -26,6 +36,7 @@ type EntradaListarLibros = ParametrosPagina & {
     q?: unknown;
     isbn?: unknown;
     autorId?: unknown;
+    genero?: unknown;
     disponible?: unknown;
     ordenar?: unknown;
     direccion?: unknown;
@@ -46,6 +57,7 @@ export const obtener = async (id: unknown) => {
 export const crear = async (datos: unknown) => {
     const libro = parsear(esquemaLibro, datos);
     await verificarAutor(libro.autorId);
+    await verificarGeneros(libro.generoIds);
     const { id } = await repo.crear(libro);
     return repo.buscarPorId(id);
 };
@@ -54,6 +66,7 @@ export const actualizar = async (id: unknown, datos: unknown) => {
     const libroId = validarId(id);
     const libro = parsear(esquemaLibro, datos);
     await verificarAutor(libro.autorId);
+    await verificarGeneros(libro.generoIds);
     const actualizado = await repo.actualizar(libroId, libro);
     if (!actualizado) throw new AppError(404, 'Libro no encontrado');
     return repo.buscarPorId(libroId);
