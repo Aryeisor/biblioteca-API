@@ -1,4 +1,4 @@
-import { integer, pgTable, timestamp, varchar, text } from 'drizzle-orm/pg-core';
+import { integer, pgTable, primaryKey, timestamp, varchar, text } from 'drizzle-orm/pg-core';
 
 // ESQUEMA SOLO PARA TIPOS (PR 6: autores, PR 7: libros).
 // La fuente de verdad sigue siendo db/migrations/*.sql: Drizzle NO crea ni modifica tablas aquí.
@@ -30,3 +30,18 @@ export const libros = pgTable('libros', {
     stock: integer('stock').notNull().default(0),
     descripcion: text('descripcion'),
 });
+
+// Lista cerrada de géneros (sembrada por la migración 013) y tabla puente libro <-> género.
+export const generos = pgTable('generos', {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    nombre: varchar('nombre', { length: 50 }).notNull(),
+});
+
+export const libro_generos = pgTable(
+    'libro_generos',
+    {
+        libro_id: integer('libro_id').notNull(),
+        genero_id: integer('genero_id').notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.libro_id, t.genero_id] })],
+);
