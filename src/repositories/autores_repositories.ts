@@ -1,7 +1,7 @@
 import { asc, eq, sql } from 'drizzle-orm';
 import { db } from '../orm/cliente.js';
-import { autores } from '../orm/esquema.js';
-import type { Autor, FilaConTotal } from '../types/dominio.js';
+import { autores, libros } from '../orm/esquema.js';
+import type { Autor, AutorConLibros, FilaConTotal } from '../types/dominio.js';
 import { patronContiene } from '../utils/busqueda.js';
 import { primeraFila } from '../utils/filas.js';
 
@@ -17,13 +17,14 @@ export const listar = async (
     q: string | undefined,
     limite: number,
     offset: number,
-): Promise<FilaConTotal<Autor>[]> => {
+): Promise<FilaConTotal<AutorConLibros>[]> => {
     return db
         .select({
             id: autores.id,
             nombre: autores.nombre,
             created_at: autores.created_at,
             total: sql<string>`count(*) over()`,
+            libros_count: sql<number>`(select count(*)::int from ${libros} where ${libros.autor_id} = "autores"."id")`,
         })
         .from(autores)
         .where(
