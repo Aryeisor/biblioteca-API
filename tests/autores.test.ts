@@ -145,6 +145,34 @@ describe('Autores: búsqueda y paginación', () => {
         assert.equal((await api.get('/autores?q=a&q=b')).status, 400);
         assert.equal((await api.get('/autores').query({ limite: 5000 })).status, 400);
     });
+    it('GET /autores trae libros_count numércio y actualizado al borra un libro', async () => {
+        const con = await crearAutor(token, 'Qwertyu con libros');
+        const sin = await crearAutor(token, 'Qwertyu sin libros');
+        const l1 = await crearLibro(token, {
+            titulo: 'L1',
+            autorId: con.id,
+            isbn: '9780000000011',
+        });
+        await crearLibro(token, { titulo: 'L2', autorId: con.id, isbn: '9780000000028' });
+
+        const buscar = async () => {
+            const res = await api.get('/autores').query({ q: 'qwertyu' });
+            assert.equal(res.status, 200);
+            const porId = (id: number) => res.body.data.find((a: { id: number }) => a.id === id);
+            return { con: porId(con.id), sin: porId(sin.id) };
+        };
+
+        const antes = await buscar();
+        assert.equal(antes.con.libros_count, 2);
+        assert.equal(antes.sin.libros_count, 0);
+        assert.equal(typeof antes.con.libros_count, 'number');
+
+        const del = await api
+            .delete(`/libros/${l1.id}`)
+            .set('Authorization', `Bearer ${tokenAdmin}`);
+        assert.equal(del.status, 204);
+        assert.equal((await buscar()).con.libros_count, 1);
+    });
 });
 
 describe('Autores: la búsqueda ignora tildes', () => {

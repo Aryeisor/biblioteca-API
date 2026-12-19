@@ -1217,6 +1217,16 @@ components:
         created_at:
           type: string
           format: date-time
+    AutorConLibros:
+      allOf:
+        - $ref: '#/components/schemas/Autor'
+        - type: object
+          required: [libros_count]
+          properties:
+            libros_count:
+              type: integer
+              minimum: 0
+              description: Cuántos libros tiene registrados el autor
     AutorEntrada:
       type: object
       required: [nombre]
@@ -1411,7 +1421,7 @@ components:
         data:
           type: array
           items:
-            $ref: '#/components/schemas/Autor'
+            $ref: '#/components/schemas/AutorConLibros'
         paginacion:
           $ref: '#/components/schemas/PaginacionPagina'
     PaginaLibros:

@@ -455,7 +455,7 @@ En Windows, fuera de Docker, solo llega `SIGINT` (Ctrl+C).
 
 Reglas: `nombre` obligatorio (máx. 100 caracteres).
 
-`GET /autores` se pagina por offset igual que `GET /libros` (`pagina`, `limite`, respuesta `{ data, paginacion }`) y acepta `?q=` para buscar dentro del nombre sin distinguir mayúsculas ni tildes (ver [filtros de libros](#filtros-búsqueda-y-orden-de-get-libros)). Ordena por `id`. Antes devolvía un arreglo con todos los autores: **el frontend debe leer `data`**; para un selector de autores conviene buscar con `?q=` en vez de cargarlos todos.
+`GET /autores` se pagina por offset igual que `GET /libros` (`pagina`, `limite`, respuesta `{ data, paginacion }`) y acepta `?q=` para buscar dentro del nombre sin distinguir mayúsculas ni tildes (ver [filtros de libros](#filtros-búsqueda-y-orden-de-get-libros)). Ordena por `id`. Cada autor trae `libros_count` (cuántos libros tiene registrados). Antes devolvía un arreglo con todos los autores: **el frontend debe leer `data`**; para un selector de autores conviene buscar con `?q=` en vez de cargarlos todos.
 
 ### Libros — `/libros`
 

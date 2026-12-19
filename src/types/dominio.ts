@@ -33,6 +33,8 @@ export type Libro = {
     autor_id: number;
     autor: string; // nombre del autor (JOIN)
 };
+
+export type AutorConLibros = Autor & { libros_count: number };
 export type LibroBloqueado = { id: number; stock: number };
 // DatosLibro (lo que el servicio ya validó y entrega al repositorio) ahora sale del esquema:
 // ver src/schemas/libros.ts
