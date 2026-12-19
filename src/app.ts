@@ -6,6 +6,7 @@ import { pinoHttp } from 'pino-http';
 import { logger } from './config/logger.js';
 import autoresRoutes from './routes/autores.router.js';
 import librosRoutes from './routes/libros.router.js';
+import generosRoutes from './routes/generos.router.js';
 import usuariosRoutes from './routes/usuarios.router.js';
 import prestamosRoutes from './routes/prestamos.router.js';
 import authRoutes from './routes/auth.router.js';
@@ -62,6 +63,7 @@ app.use(express.json({ limit: '100kb' }));
 
 app.use('/autores', autoresRoutes);
 app.use('/libros', librosRoutes);
+app.use('/generos', generosRoutes);
 app.use('/usuarios', usuariosRoutes);
 app.use('/prestamos', prestamosRoutes);
 app.use('/auth', authRoutes);
