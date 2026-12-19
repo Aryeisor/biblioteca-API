@@ -60,16 +60,41 @@ const CUENTAS_E2E = [
 
 const AUTORES = ['Gabriel García Márquez', 'Julio Cortázar', 'Jorge Luis Borges', 'Isabel Allende'];
 
-// [título, isbn, índice del autor, stock]. Uno agotado (stock 0) para probar "Agotado" y el filtro.
-const LIBROS: [string, string, number, number][] = [
-    ['Cien años de soledad', '9780307474728', 0, 3],
-    ['El amor en los tiempos del cólera', '9780307389732', 0, 3],
-    ['Crónica de una muerte anunciada', '9781400034710', 0, 0],
-    ['Rayuela', '9788437604572', 1, 3],
-    ['Bestiario', '9789589016220', 1, 2],
-    ['Ficciones', '9780802130303', 2, 3],
-    ['El Aleph', '9780142437889', 2, 2],
-    ['La casa de los espíritus', '9781501117015', 3, 3],
+// [título, isbn, índice del autor, stock, descripción]. Uno agotado (stock 0) para probar "Agotado" y el filtro.
+// La descripción es opcional (null = libro sin descripción): algunos quedan sin ella para probar ese caso.
+const LIBROS: [string, string, number, number, string | null][] = [
+    [
+        'Cien años de soledad',
+        '9780307474728',
+        0,
+        3,
+        'La historia de la familia Buendía a lo largo de siete generaciones en el pueblo de Macondo.',
+    ],
+    ['El amor en los tiempos del cólera', '9780307389732', 0, 3, null],
+    [
+        'Crónica de una muerte anunciada',
+        '9781400034710',
+        0,
+        0,
+        'Un pueblo entero sabe que van a matar a Santiago Nasar y nadie logra evitarlo.',
+    ],
+    [
+        'Rayuela',
+        '9788437604572',
+        1,
+        3,
+        'Novela que se puede leer en orden o saltando de capítulo en capítulo, entre París y Buenos Aires.',
+    ],
+    ['Bestiario', '9789589016220', 1, 2, null],
+    [
+        'Ficciones',
+        '9780802130303',
+        2,
+        3,
+        'Cuentos sobre laberintos, bibliotecas infinitas y espejos.',
+    ],
+    ['El Aleph', '9780142437889', 2, 2, null],
+    ['La casa de los espíritus', '9781501117015', 3, 3, null],
 ];
 
 async function crearBaseSiFalta(): Promise<void> {
@@ -115,10 +140,10 @@ async function recrearYSembrar(): Promise<void> {
             if (!autor) throw new Error(`No se pudo crear el autor ${nombre}`);
             idsAutores.push(autor.id);
         }
-        for (const [titulo, isbn, autor, stock] of LIBROS) {
+        for (const [titulo, isbn, autor, stock, descripcion] of LIBROS) {
             await db.query(
-                'INSERT INTO libros (titulo, isbn, autor_id, stock) VALUES ($1, $2, $3, $4)',
-                [titulo, isbn, idsAutores[autor], stock],
+                'INSERT INTO libros (titulo, isbn, autor_id, stock, descripcion) VALUES ($1, $2, $3, $4, $5)',
+                [titulo, isbn, idsAutores[autor], stock, descripcion],
             );
         }
         await db.query('COMMIT');

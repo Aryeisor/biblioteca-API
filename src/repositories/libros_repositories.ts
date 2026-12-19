@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import pool from '../config/db.js';
 import { db } from '../orm/cliente.js';
 import { autores, libros } from '../orm/esquema.js';
-import type { FilaConTotal, Id, Libro, LibroBloqueado } from '../types/dominio.js';
+import type { FilaConTotal, Id, Libro, LibroBloqueado, LibroDetalle } from '../types/dominio.js';
 import type { DatosLibro, FiltroLibros } from '../schemas/libros.js';
 import { patronContiene } from '../utils/busqueda.js';
 import { primeraFila } from '../utils/filas.js';
@@ -22,6 +22,8 @@ const columnasLibro = {
     autor_id: libros.autor_id,
     autor: autores.nombre,
 };
+
+const columnasDetalle = { ...columnasLibro, descripcion: libros.descripcion };
 
 // Columnas por las que se puede ordenar: lista cerrada. `filtro.ordenar` ya viene validado como una de
 // estas claves, y aun así lo que se pega al SQL es el valor de ESTE objeto, nunca texto del cliente.
@@ -78,30 +80,36 @@ export const listar = async (
     return rows;
 };
 
-export const buscarPorId = async (id: number): Promise<Libro | undefined> => {
+export const buscarPorId = async (id: number): Promise<LibroDetalle | undefined> => {
     const [libro] = await db
-        .select(columnasLibro)
+        .select(columnasDetalle)
         .from(libros)
         .innerJoin(autores, eq(autores.id, libros.autor_id))
         .where(eq(libros.id, id));
     return libro;
 };
 
-export const crear = async ({ titulo, isbn, autorId, stock }: DatosLibro): Promise<Id> => {
+export const crear = async ({
+    titulo,
+    isbn,
+    autorId,
+    stock,
+    descripcion,
+}: DatosLibro): Promise<Id> => {
     const filas = await db
         .insert(libros)
-        .values({ titulo, isbn, autor_id: autorId, stock })
+        .values({ titulo, isbn, autor_id: autorId, stock, descripcion })
         .returning({ id: libros.id });
     return primeraFila(filas, 'INSERT libros');
 };
 
 export const actualizar = async (
     id: number,
-    { titulo, isbn, autorId, stock }: DatosLibro,
+    { titulo, isbn, autorId, stock, descripcion }: DatosLibro,
 ): Promise<Id | undefined> => {
     const [fila] = await db
         .update(libros)
-        .set({ titulo, isbn, autor_id: autorId, stock })
+        .set({ titulo, isbn, autor_id: autorId, stock, descripcion })
         .where(eq(libros.id, id))
         .returning({ id: libros.id });
     return fila;
