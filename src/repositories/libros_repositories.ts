@@ -10,6 +10,7 @@ import type {
     Libro,
     LibroBloqueado,
     LibroDetalle,
+    LibroPopular,
 } from '../types/dominio.js';
 import type { DatosLibro, FiltroLibros } from '../schemas/libros.js';
 import { patronContiene } from '../utils/busqueda.js';
@@ -93,6 +94,30 @@ export const listar = async (
         params,
     );
 
+    return rows;
+};
+
+// Primero se agrupa y se recorta en prestamos, y solo después se hace el JOIN: autor y géneros se buscan
+// para `tope` libros y no para todos. libro_id desempata. ::int porque COUNT llega como string.
+// Devueltos o no: cuenta todo préstamo hecho en los últimos `dias`.
+export const populares = async (dias: number, tope: number): Promise<LibroPopular[]> => {
+    const { rows } = await pool.query<LibroPopular>(
+        `SELECT l.id, l.titulo, l.isbn, l.stock, l.autor_id, a.nombre AS autor,
+            ${subconsultaGeneros('l.id')} AS generos,
+            p.cantidad::int AS prestamos_recientes
+     FROM (
+         SELECT libro_id, COUNT(*) AS cantidad
+         FROM prestamos
+         WHERE fecha_prestamo >= NOW() - make_interval(days => $1::int)
+         GROUP BY libro_id
+         ORDER BY cantidad DESC, libro_id
+         LIMIT $2
+     ) p
+     JOIN libros l ON l.id = p.libro_id
+     JOIN autores a ON a.id = l.autor_id
+     ORDER BY p.cantidad DESC, p.libro_id`,
+        [dias, tope],
+    );
     return rows;
 };
 
