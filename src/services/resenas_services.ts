@@ -10,7 +10,7 @@ import type { ContextoAuditoria, UsuarioAutenticado } from '../types/dominio.js'
 
 const libroExistente = async (libroId: unknown): Promise<number> => {
     const id = validarId(libroId);
-    if (!(await librosRepo.buscarPorId(id))) throw new AppError(404, 'Libro no encontrado');
+    if (!(await librosRepo.existe(id))) throw new AppError(404, 'Libro no encontrado');
     return id;
 };
 

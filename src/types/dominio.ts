@@ -37,7 +37,14 @@ export type Libro = {
     generos: GeneroLibro[]; // siempre un arreglo: [] si el libro no tiene géneros
 };
 
-export type LibroDetalle = Libro & { descripcion: string | null };
+// Resumen de reseñas: sin reseñas, total 0, promedio null (0 no existe en la escala 1-5) y distribución en ceros.
+export type ResumenResenas = {
+    total: number;
+    promedio: number | null; // un decimal
+    distribucion: Record<'1' | '2' | '3' | '4' | '5', number>;
+};
+
+export type LibroDetalle = Libro & { descripcion: string | null; resenas_resumen: ResumenResenas };
 
 // Solo lo devuelve GET /libros/populares
 export type LibroPopular = Libro & { prestamos_recientes: number };

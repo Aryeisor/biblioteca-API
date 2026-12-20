@@ -13,7 +13,7 @@ export const marcar = async (usuarioId: number, libroId: unknown) => {
     const id = validarId(libroId, 'libroId');
     // 404 claro aquí; si se dejara a la FK saldría 409 REGISTRO_RELACIONADO. La FK queda como red de
     // seguridad (libro borrado justo después, o usuario borrado con el token aún vigente).
-    if (!(await librosRepo.buscarPorId(id))) throw new AppError(404, 'Libro no encontrado');
+    if (!(await librosRepo.existe(id))) throw new AppError(404, 'Libro no encontrado');
     // Marcar de nuevo uno que ya está no cuenta contra el tope (sigue siendo idempotente).
     if ((await repo.contar(usuarioId)) >= MAX_FAVORITOS && !(await repo.existe(usuarioId, id)))
         throw new AppError(

@@ -574,6 +574,8 @@ Todas requieren token y sirven a cualquier rol. El usuario sale siempre del toke
 | PUT    | `/libros/:id/resena`  | Crea o reemplaza la mía: `{ "puntuacion": 1-5, "texto"?: "...máx. 1000" }`. Sin `texto` queda en null          |
 | DELETE | `/resenas/:id`        | La mía, o cualquiera si soy admin. `204`                                                                       |
 
+El detalle del libro (`GET /libros/:id` y las respuestas de `POST`/`PUT`/`PATCH stock`) trae `resenas_resumen`: `total`, `promedio` (un decimal; `null` sin reseñas) y `distribucion` por estrellas. Los listados no lo traen.
+
 Reseñar exige haber tenido el libro prestado (devuelto o activo), sin importar el rol: si no, `403 RESENA_REQUIERE_PRESTAMO`. Orden de comprobaciones: libro (`404`), cuerpo (`400`), préstamo (`403`). El usuario sale del token; un `usuarioId` en el body se ignora. `puntuacion` debe ser un entero (`"5"` o `2.5` dan `400`). Solo el autor edita; el admin puede borrar (moderación) y, si la reseña no es suya, queda en la auditoría como `resena_eliminada`. `PUT`/`DELETE` limitan a 20 por minuto por usuario y las respuestas con token llevan `Cache-Control: private, no-store`. El texto es plano: el frontend lo muestra como texto, nunca como HTML.
 
 ### Préstamos — `/prestamos`

@@ -11,11 +11,12 @@ import type {
     LibroBloqueado,
     LibroDetalle,
     LibroPopular,
+    ResumenResenas,
 } from '../types/dominio.js';
 import type { DatosLibro, FiltroLibros } from '../schemas/libros.js';
 import { patronContiene } from '../utils/busqueda.js';
 import { primeraFila } from '../utils/filas.js';
-import { subconsultaGeneros } from './sql_libro.js';
+import { subconsultaGeneros, subconsultaResumenResenas } from './sql_libro.js';
 
 // PR 7: las consultas simples (buscarPorId, crear, actualizar, eliminar, actualizarStock) usan Drizzle.
 // Se quedan en SQL a mano: `listar` (COUNT(*) OVER() para el total) y `bloquearPorId` / `cambiarStock`
@@ -34,7 +35,12 @@ const columnasLibro = {
     generos: sql<GeneroLibro[]>`${sql.raw(subconsultaGeneros('"libros"."id"'))}`,
 };
 
-const columnasDetalle = { ...columnasLibro, descripcion: libros.descripcion };
+// resenas_resumen solo aquí: en columnasLibro llegaría a /libros, /favoritos y al Top cacheado.
+const columnasDetalle = {
+    ...columnasLibro,
+    descripcion: libros.descripcion,
+    resenas_resumen: sql<ResumenResenas>`${sql.raw(subconsultaResumenResenas('"libros"."id"'))}`,
+};
 
 // Columnas por las que se puede ordenar: lista cerrada. `filtro.ordenar` ya viene validado como una de
 // estas claves, y aun así lo que se pega al SQL es el valor de ESTE objeto, nunca texto del cliente.
@@ -119,6 +125,12 @@ export const populares = async (dias: number, tope: number): Promise<LibroPopula
         [dias, tope],
     );
     return rows;
+};
+
+// Solo comprueba que el libro existe: sin JOIN ni subconsultas (buscarPorId arma el detalle completo).
+export const existe = async (id: number): Promise<boolean> => {
+    const filas = await db.select({ id: libros.id }).from(libros).where(eq(libros.id, id)).limit(1);
+    return filas.length > 0;
 };
 
 export const buscarPorId = async (id: number): Promise<LibroDetalle | undefined> => {
