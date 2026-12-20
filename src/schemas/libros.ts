@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
     ERROR_CUERPO,
     booleanoFiltro,
+    esquemaEntero,
     esquemaId,
     textoFiltro,
     textoObligatorio,
@@ -85,3 +86,9 @@ export const esquemaFiltroLibros = z.object(
 );
 
 export type FiltroLibros = z.output<typeof esquemaFiltroLibros>;
+
+// GET /libros/populares?limite= (solo recorta el Top que ya está calculado)
+export const esquemaPopulares = z.object(
+    { limite: esquemaEntero('limite', 1, 20, 10) },
+    ERROR_CUERPO,
+);
