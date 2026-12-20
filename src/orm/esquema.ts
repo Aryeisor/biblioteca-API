@@ -1,4 +1,13 @@
-import { integer, pgTable, primaryKey, timestamp, varchar, text } from 'drizzle-orm/pg-core';
+import {
+    integer,
+    pgTable,
+    primaryKey,
+    smallint,
+    text,
+    timestamp,
+    unique,
+    varchar,
+} from 'drizzle-orm/pg-core';
 
 // ESQUEMA SOLO PARA TIPOS (PR 6: autores, PR 7: libros).
 // La fuente de verdad sigue siendo db/migrations/*.sql: Drizzle NO crea ni modifica tablas aquí.
@@ -48,6 +57,25 @@ export const favoritos = pgTable(
             .defaultNow(),
     },
     (t) => [primaryKey({ columns: [t.usuario_id, t.libro_id] })],
+);
+
+// Reseñas (migración 015). CHECKs, FKs y CASCADE los hace cumplir la base.
+export const resenas = pgTable(
+    'resenas',
+    {
+        id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+        usuario_id: integer('usuario_id').notNull(),
+        libro_id: integer('libro_id').notNull(),
+        puntuacion: smallint('puntuacion').notNull(),
+        texto: text('texto'),
+        creado_en: timestamp('creado_en', { withTimezone: true, mode: 'date' })
+            .notNull()
+            .defaultNow(),
+        actualizado_en: timestamp('actualizado_en', { withTimezone: true, mode: 'date' })
+            .notNull()
+            .defaultNow(),
+    },
+    (t) => [unique('uq_resenas_usuario_libro').on(t.usuario_id, t.libro_id)],
 );
 
 export const libro_generos = pgTable(
