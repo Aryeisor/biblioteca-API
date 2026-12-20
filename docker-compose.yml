@@ -15,8 +15,8 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # Contadores del rate limiting. Son efímeros: sin persistencia (si se reinicia, los contadores
-  # empiezan en 0, igual que antes en memoria). El puerto solo se publica en 127.0.0.1 para poder
+  # Contadores del rate limiting y caché de libros populares. Son efímeros: sin persistencia (si se
+  # reinicia, los contadores empiezan en 0 y la caché se vuelve a llenar). El puerto solo se publica en 127.0.0.1 para poder
   # correr `npm run dev` o los tests desde tu equipo; no queda expuesto a la red.
   redis:
     image: redis:7-alpine
