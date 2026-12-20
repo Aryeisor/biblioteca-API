@@ -73,6 +73,10 @@ const GENEROS_LIBRO: Record<string, string[]> = {
 
 // [título, isbn, índice del autor, stock, descripción]. Uno agotado (stock 0) para probar "Agotado" y el filtro.
 // La descripción es opcional (null = libro sin descripción): algunos quedan sin ella para probar ese caso.
+// Favoritos de la cuenta lector (por título), para que el frontend tenga "Tus favoritos" desde el primer día.
+// Los demás roles quedan sin favoritos a propósito: prueba el estado vacío.
+const FAVORITOS_LECTOR = ['Rayuela', 'Cien años de soledad'];
+
 const LIBROS: [string, string, number, number, string | null][] = [
     [
         'Cien años de soledad',
@@ -165,6 +169,13 @@ async function recrearYSembrar(): Promise<void> {
                 if (r.rowCount !== 1) throw new Error(`El género "${genero}" no existe`);
             }
         }
+        const favoritos = await db.query(
+            `INSERT INTO favoritos (usuario_id, libro_id)
+             SELECT u.id, l.id FROM usuarios u, libros l WHERE u.email = $1 AND l.titulo = ANY($2)`,
+            [CUENTAS_E2E.find((c) => c.rol === 'lector')?.email, FAVORITOS_LECTOR],
+        );
+        if (favoritos.rowCount !== FAVORITOS_LECTOR.length)
+            throw new Error('Algún libro de FAVORITOS_LECTOR no existe');
         await db.query('COMMIT');
         console.log(
             `Datos cargados: ${CUENTAS_E2E.length} cuentas, ${AUTORES.length} autores, ${LIBROS.length} libros`,
