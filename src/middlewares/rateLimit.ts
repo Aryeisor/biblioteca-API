@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Request, RequestHandler } from 'express';
 import { AppError } from '../utils/AppError.js';
+import { conTope } from '../utils/tope.js';
 import { PREFIJO_CLAVES, type AlmacenLimites, type ResultadoLimite } from '../limites/almacen.js';
 import { crearAlmacenMemoria } from '../limites/almacenMemoria.js';
 
@@ -30,21 +31,6 @@ export const reiniciarLimites = (): Promise<void> => almacen.reiniciar();
 // La clave se convierte en una huella: acota su tamaño (el email viene del body) y evita guardar
 // emails de usuarios en Redis.
 const huella = (valor: string): string => createHash('sha256').update(valor).digest('hex');
-
-const conTope = async <T>(promesa: Promise<T>, ms: number): Promise<T> => {
-    let temporizador: ReturnType<typeof setTimeout> | undefined;
-    const tope = new Promise<never>((_, rechazar) => {
-        temporizador = setTimeout(
-            () => rechazar(new Error(`el almacén no respondió en ${ms} ms`)),
-            ms,
-        );
-    });
-    try {
-        return await Promise.race([promesa, tope]);
-    } finally {
-        clearTimeout(temporizador);
-    }
-};
 
 export const rateLimit = ({ ventanaMs, max, clave, code }: OpcionesRateLimit): RequestHandler => {
     return async (req, res, next) => {
