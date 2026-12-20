@@ -13,7 +13,7 @@ API REST para gestionar una biblioteca: autores, libros, usuarios y préstamos. 
 - **Seguridad en capas:** RBAC en cada ruta y reglas de propiedad (anti-IDOR) en los services, rate limiting por IP y por email en Redis, login de tiempo constante contra la enumeración de usuarios, helmet y CORS con lista cerrada.
 - **Auditoría** de solo escritura (logins, cambios de rol, borrados) escrita en la misma transacción que el cambio.
 - **Base de datos construida solo con migraciones versionadas** (ejecutor propio con huella y bloqueo) y SQL parametrizado; Drizzle solo donde simplifica.
-- **Contrato OpenAPI** (31 operaciones) del que el frontend genera sus tipos, con un test que comprueba que cada ruta documentada existe.
+- **Contrato OpenAPI** (32 operaciones) del que el frontend genera sus tipos, con un test que comprueba que cada ruta documentada existe.
 - **Más de 200 pruebas** con `node:test` y Supertest contra PostgreSQL real, en CI con PostgreSQL y Redis, más una base `biblioteca_e2e` con datos fijos para las pruebas del frontend.
 
 ```mermaid
@@ -25,7 +25,7 @@ flowchart LR
         S --> Rp[repositories<br/>SQL parametrizado · Drizzle]
     end
     Rp --> PG[(PostgreSQL 17)]
-    R --> RD[(Redis 7<br/>contadores)]
+    R --> RD[(Redis 7<br/>contadores y caché)]
 ```
 
 ## Tecnologías
@@ -80,7 +80,7 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
    # Nivel de logs: fatal, error, warn, info (por defecto), debug, trace o silent
    LOG_LEVEL=info
 
-   # Redis para los contadores del rate limiting (opcional; sin ella se usa la memoria del proceso)
+   # Redis para el rate limiting y la caché de populares (opcional; sin ella: memoria del proceso y sin caché)
    # REDIS_URL=redis://localhost:6379
 
    DB_HOST=localhost
@@ -170,7 +170,7 @@ Requisito: [Docker Desktop](https://www.docker.com/products/docker-desktop/).
    La API también tiene su healthcheck: cada 10 s consulta `GET /health` con `wget`, y `docker compose ps` la muestra como `(healthy)`. Usa `/health` y no `/health/ready` a propósito: si la base se cae, reiniciar la API no lo arregla. Ver [Health checks](#health-checks--health).
 
 - **Las migraciones se aplican solas en cada arranque.** El servicio `migrar` ejecuta las migraciones pendientes y termina; la API no arranca hasta que termina bien. Si ya tenías un volumen creado con la versión anterior (sin registro de migraciones), o borras los datos con `docker compose down -v`, o anotas el estado actual con `docker compose run --rm migrar node dist/migraciones/cli.js baseline 003`.
-- **Redis guarda los contadores del rate limiting.** Compose lo levanta, le fija `REDIS_URL=redis://redis:6379` a la API y espera a que esté sano antes de arrancarla. No tiene persistencia a propósito: si se reinicia, los contadores empiezan en 0. Su puerto solo se publica en `127.0.0.1:6379` (no en la red) para poder usarlo desde tu equipo: `docker compose up -d redis` basta para correr `npm run dev` o los tests con Redis.
+- **Redis guarda los contadores del rate limiting y la caché de libros populares.** Compose lo levanta, le fija `REDIS_URL=redis://redis:6379` a la API y espera a que esté sano antes de arrancarla. No tiene persistencia a propósito: si se reinicia, los contadores empiezan en 0. Su puerto solo se publica en `127.0.0.1:6379` (no en la red) para poder usarlo desde tu equipo: `docker compose up -d redis` basta para correr `npm run dev` o los tests con Redis.
 - **La base del contenedor es independiente de tu PostgreSQL local.** Tienen datos distintos aunque se llamen igual. Compose fija `DB_HOST=db` (el nombre del servicio) y `DB_PORT=5432`, así que los valores de `DB_HOST` y `DB_PORT` de tu `.env` solo se usan al correr la API sin Docker.
 
 | Comando                      | Qué hace                                                                      |
@@ -210,7 +210,7 @@ Los tests usan el test runner nativo de Node (`node:test` con `node:assert/stric
    REDIS_URL=redis://localhost:6379
    ```
 
-   `LOG_LEVEL=silent` evita que los logs llenen la salida de `npm test`. `REDIS_URL` es para los tests del almacén de Redis (`docker compose up -d redis` lo levanta); si no la defines, esos tests se omiten y el resto corre igual, porque la app en los tests siempre usa el almacén en memoria.
+   `LOG_LEVEL=silent` evita que los logs llenen la salida de `npm test`. `REDIS_URL` es para los tests de Redis (almacén de límites y caché) (`docker compose up -d redis` lo levanta); si no la defines, esos tests se omiten y el resto corre igual, porque la app en los tests siempre usa el almacén en memoria.
 
    Igual que el `.env`, el `.env.test` real no se sube al repositorio.
 
@@ -460,20 +460,27 @@ Reglas: `nombre` obligatorio (máx. 100 caracteres).
 
 ### Libros — `/libros`
 
-| Método | Ruta                         | Descripción                                       | Body                                                                                       |
-| ------ | ---------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| GET    | `/libros`                    | Lista los libros paginados (con nombre del autor) | —                                                                                          |
-| GET    | `/libros?q=borges`           | Busca en título, autor e ISBN (ver filtros)       | —                                                                                          |
-| GET    | `/libros?pagina=2&limite=10` | Página concreta (se combina con los filtros)      | —                                                                                          |
-| GET    | `/libros/:id`                | Obtiene un libro (con su `descripcion`)           | —                                                                                          |
-| POST   | `/libros`                    | Crea un libro                                     | `{ "titulo": "Cien años de soledad", "isbn": "978-0307474728", "autorId": 1, "stock": 3 }` |
-| PUT    | `/libros/:id`                | Actualiza un libro                                | Igual que POST                                                                             |
-| PATCH  | `/libros/:id/stock`          | Cambia solo el stock del libro                    | `{ "stock": 5 }`                                                                           |
-| DELETE | `/libros/:id`                | Elimina un libro                                  | —                                                                                          |
+| Método | Ruta                         | Descripción                                                              | Body                                                                                       |
+| ------ | ---------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| GET    | `/libros`                    | Lista los libros paginados (con nombre del autor)                        | —                                                                                          |
+| GET    | `/libros?q=borges`           | Busca en título, autor e ISBN (ver filtros)                              | —                                                                                          |
+| GET    | `/libros?pagina=2&limite=10` | Página concreta (se combina con los filtros)                             | —                                                                                          |
+| GET    | `/libros/populares`          | Los más prestados en los últimos 30 días (`limite` 1-20, por defecto 10) | —                                                                                          |
+| GET    | `/libros/:id`                | Obtiene un libro (con su `descripcion`)                                  | —                                                                                          |
+| POST   | `/libros`                    | Crea un libro                                                            | `{ "titulo": "Cien años de soledad", "isbn": "978-0307474728", "autorId": 1, "stock": 3 }` |
+| PUT    | `/libros/:id`                | Actualiza un libro                                                       | Igual que POST                                                                             |
+| PATCH  | `/libros/:id/stock`          | Cambia solo el stock del libro                                           | `{ "stock": 5 }`                                                                           |
+| DELETE | `/libros/:id`                | Elimina un libro                                                         | —                                                                                          |
 
 Reglas: `titulo` obligatorio (máx. 200 caracteres); `isbn` opcional y único (máx. 20); `autorId` debe existir (si no, 404); `stock` entero ≥ 0, por defecto 0 (en el PATCH es obligatorio); `descripcion` opcional, texto plano de máx. 2000 caracteres. La devuelven `GET /libros/:id`, `POST`, `PUT` y `PATCH /libros/:id/stock`, pero no el listado `GET /libros`. Ausente no la toca (en el `PUT` conserva la actual; en el `POST` queda `null`); `null` o `""` la borra.
 
 Géneros: `GET /generos` (público) devuelve `{ "data": [{ "id", "nombre" }] }` ordenado por nombre; es una lista cerrada sin CRUD. `POST` y `PUT /libros` aceptan `generoIds: [1, 3]` (máx. 10, repetidos se ignoran, un id inexistente da 404): ausente conserva los géneros (en el `POST`, queda sin ninguno), `[]` los quita todos y un arreglo reemplaza el conjunto. Todo libro, en el listado y en el detalle, trae `generos: [{ id, nombre }]` (siempre un arreglo, `[]` si no tiene).
+
+#### Libros populares (`GET /libros/populares`)
+
+Pública. Responde `{ "data": [...] }`: libros como en el listado, más `prestamos_recientes` (préstamos hechos en los últimos 30 días, devueltos o no), de más a menos prestado y desempatando por `id`. Sin préstamos en esos días, `data` es `[]`.
+
+El Top 20 se guarda en Redis 5 minutos (una sola clave; `limite` solo recorta) y la respuesta lleva `Cache-Control: public, max-age=60`. No hay invalidación: **cualquier dato** de la lista (título, stock, géneros, conteos, orden) puede ir hasta unos 6 minutos atrasado. Sin `REDIS_URL`, o si Redis falla o tarda más de 500 ms, se consulta la base directamente. Como con el rate limiting, si `REDIS_URL` está definida y Redis no responde **al arrancar**, la API no arranca.
 
 #### Filtros, búsqueda y orden de `GET /libros`
 
@@ -792,6 +799,8 @@ src/
     auditoria_controller.ts, auth_controller.ts, autores_controller.ts, libros_controller.ts, prestamos_controller.ts, usuarios_controller.ts
   services/           # reglas de negocio; validan la entrada con los esquemas
     auditoria_services.ts, auth_services.ts, autores_services.ts, libros_services.ts, prestamos_services.ts, sesiones_services.ts, usuarios_services.ts
+  cache/              # caché opcional (Redis o nada) de GET /libros/populares
+    cache.ts, cacheRedis.ts
   limites/            # almacenes de contadores del rate limiting: memoria y Redis
     almacen.ts, almacenMemoria.ts, almacenRedis.ts
   migraciones/        # ejecutor de migraciones: ejecutor.ts (lógica) y cli.ts (npm run db:migrar)
