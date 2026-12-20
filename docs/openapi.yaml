@@ -80,6 +80,8 @@ tags:
     description: Lista cerrada de géneros literarios, pública. Se asignan a los libros con `generoIds`.
   - name: Favoritos
     description: Libros favoritos del usuario autenticado (cualquier rol). El usuario sale siempre del token; no hay forma de ver ni tocar los de otro.
+  - name: Reseñas
+    description: Puntuación (1 a 5) y texto de quien tuvo prestado el libro. El listado es público; escribir requiere token.
   - name: Usuarios
     description: Un lector solo puede ver y modificar su propio usuario.
   - name: Préstamos
@@ -671,6 +673,112 @@ paths:
           $ref: '#/components/responses/Prohibido'
         '404':
           $ref: '#/components/responses/NoEncontrado'
+
+  /libros/{id}/resenas:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Reseñas]
+      operationId: listarResenasLibro
+      summary: Reseñas de un libro (paginado, la más reciente primero)
+      description: Público. Muestra `autor_nombre`, nunca el email ni el id del usuario.
+      parameters:
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Limite'
+      responses:
+        '200':
+          description: Página de reseñas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaResenas'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+
+  /libros/{id}/resena:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Reseñas]
+      operationId: obtenerMiResena
+      summary: Mi reseña de este libro
+      description: >-
+        404 con `code` `RESENA_NO_ENCONTRADA` si aún no reseñé (el frontend pinta el formulario vacío);
+        404 sin ese `code` si el libro no existe. Respuesta privada (`Cache-Control private, no-store`).
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Mi reseña
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resena'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+    put:
+      tags: [Reseñas]
+      operationId: guardarMiResena
+      summary: Crea o reemplaza mi reseña
+      description: >-
+        Reemplazo completo: si no se manda `texto`, queda en null. Orden de las comprobaciones: libro (404),
+        cuerpo (400), préstamo (403). Exige haber tenido el libro prestado (devuelto o activo), sin importar el rol:
+        si no, 403 `RESENA_REQUIERE_PRESTAMO`. El usuario sale del token. Límite de 20 por minuto por usuario.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResenaEntrada'
+      responses:
+        '200':
+          description: La reseña guardada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resena'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+
+  /resenas/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      tags: [Reseñas]
+      operationId: eliminarResena
+      summary: Borra una reseña
+      description: >-
+        La mía, o cualquiera si soy admin (moderación). Si un admin borra la de otra persona queda en la auditoría
+        como `resena_eliminada` (`objetivo_id` = autor; `detalle` con `resenaId` y `libroId`). Límite de 20 por minuto por usuario.
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Borrada
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
 
   /favoritos:
     get:
@@ -1559,6 +1667,7 @@ components:
         - rol_cambiado
         - password_cambiada
         - usuario_eliminado
+        - resena_eliminada
     EntradaAuditoria:
       type: object
       required:
@@ -1608,6 +1717,48 @@ components:
           type: object
           additionalProperties: true
           description: Datos mínimos de cada acción (p. ej. `de` y `a` en `rol_cambiado`)
+    Resena:
+      type: object
+      required:
+        [id, libro_id, usuario_id, autor_nombre, puntuacion, texto, creado_en, actualizado_en]
+      properties:
+        id:
+          type: integer
+        libro_id:
+          type: integer
+        usuario_id:
+          type: integer
+          description: Solo en mi reseña (`/libros/{id}/resena`); el listado público no lo trae
+        autor_nombre:
+          type: string
+        puntuacion:
+          type: integer
+          minimum: 1
+          maximum: 5
+        texto:
+          type: string
+          nullable: true
+          description: Texto plano (mostrar siempre como texto, nunca como HTML)
+        creado_en:
+          type: string
+          format: date-time
+        actualizado_en:
+          type: string
+          format: date-time
+    ResenaEntrada:
+      type: object
+      required: [puntuacion]
+      properties:
+        puntuacion:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Entero; "5" (texto) o 2.5 dan 400
+        texto:
+          type: string
+          nullable: true
+          maxLength: 1000
+          description: Opcional. Ausente, null o "" quedan en null
     PaginacionPagina:
       type: object
       required: [pagina, limite, total, totalPaginas]
@@ -1649,6 +1800,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Libro'
+        paginacion:
+          $ref: '#/components/schemas/PaginacionPagina'
+    PaginaResenas:
+      type: object
+      required: [data, paginacion]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Resena'
         paginacion:
           $ref: '#/components/schemas/PaginacionPagina'
     PaginaUsuarios:

@@ -361,15 +361,16 @@ El token se firma y se verifica solo con el algoritmo `HS256` (se rechaza cualqu
 
 Cada usuario tiene un rol: `lector` (por defecto), `bibliotecario` o `admin`. El rol se guarda en la columna `usuarios.rol`, viaja dentro del JWT y lo verifica el middleware [authorize.ts](src/middlewares/authorize.ts) en cada ruta. Si el rol no alcanza, la respuesta es `403` con `code: "PERMISO_DENEGADO"`.
 
-| Módulo    | Públicas (sin token)                                                                  | lector                                                           | bibliotecario                                        | admin                            |
-| --------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------- | -------------------------------- |
-| Auth      | `POST /auth/registrar`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` | —                                                                | —                                                    | —                                |
-| Autores   | `GET /autores`, `GET /autores/:id`                                                    | no puede escribir                                                | `POST`, `PUT`                                        | `POST`, `PUT`, `DELETE`          |
-| Libros    | `GET /libros`, `GET /libros/:id`                                                      | no puede escribir                                                | `POST`, `PUT`, `PATCH /libros/:id/stock`             | lo anterior + `DELETE`           |
-| Usuarios  | —                                                                                     | solo su propio usuario (`GET /usuarios/:id`, `PUT`, `DELETE`)    | `GET /usuarios` + su propio usuario                  | todo + `PATCH /usuarios/:id/rol` |
-| Préstamos | —                                                                                     | `GET` (solo los suyos) y `POST` (a su nombre); no puede devolver | `GET` todos, `POST`, `PATCH /prestamos/:id/devolver` | igual que bibliotecario          |
-| Favoritos | —                                                                                     | `/favoritos` (solo los suyos)                                    | igual                                                | igual                            |
-| Auditoría | —                                                                                     | —                                                                | —                                                    | `GET /auditoria`                 |
+| Módulo    | Públicas (sin token)                                                                  | lector                                                             | bibliotecario                                        | admin                            |
+| --------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- | -------------------------------- |
+| Auth      | `POST /auth/registrar`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` | —                                                                  | —                                                    | —                                |
+| Autores   | `GET /autores`, `GET /autores/:id`                                                    | no puede escribir                                                  | `POST`, `PUT`                                        | `POST`, `PUT`, `DELETE`          |
+| Libros    | `GET /libros`, `GET /libros/:id`                                                      | no puede escribir                                                  | `POST`, `PUT`, `PATCH /libros/:id/stock`             | lo anterior + `DELETE`           |
+| Usuarios  | —                                                                                     | solo su propio usuario (`GET /usuarios/:id`, `PUT`, `DELETE`)      | `GET /usuarios` + su propio usuario                  | todo + `PATCH /usuarios/:id/rol` |
+| Préstamos | —                                                                                     | `GET` (solo los suyos) y `POST` (a su nombre); no puede devolver   | `GET` todos, `POST`, `PATCH /prestamos/:id/devolver` | igual que bibliotecario          |
+| Favoritos | —                                                                                     | `/favoritos` (solo los suyos)                                      | igual                                                | igual                            |
+| Reseñas   | `GET /libros/:id/resenas` (público)                                                   | `GET/PUT /libros/:id/resena` si lo tuvo prestado; `DELETE` la suya | igual                                                | igual + `DELETE` de cualquiera   |
+| Auditoría | —                                                                                     | —                                                                  | —                                                    | `GET /auditoria`                 |
 
 Reglas que no dependen solo del rol (las aplica el service, porque dependen del registro pedido):
 
@@ -563,6 +564,17 @@ Reglas: `nombre` obligatorio (máx. 100 caracteres); `email` obligatorio, con fo
 | DELETE | `/favoritos/:libroId` | Lo quita. Idempotente, `204` aunque no fuera favorito                                                        |
 
 Todas requieren token y sirven a cualquier rol. El usuario sale siempre del token: ninguna ruta recibe un `usuarioId`, así que no se pueden ver ni tocar los favoritos de otro. Libro inexistente al marcar: `404`. Máximo 1000 por usuario (`409 LIMITE_FAVORITOS`), por lo que `/favoritos/ids` nunca se trunca. Las respuestas llevan `Cache-Control: private, no-store` y `PUT`/`DELETE` tienen límite de 60 por minuto por usuario. No se audita (son acciones triviales y frecuentes). Un usuario con el token aún vigente tras ser borrado recibe `409 REGISTRO_RELACIONADO` al marcar.
+
+### Reseñas
+
+| Método | Ruta                  | Descripción                                                                                                    |
+| ------ | --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| GET    | `/libros/:id/resenas` | Público. Paginado (`pagina`, `limite`), la más reciente primero. Con `autor_nombre`, sin email ni `usuario_id` |
+| GET    | `/libros/:id/resena`  | Mi reseña (token). `404 RESENA_NO_ENCONTRADA` si aún no reseñé                                                 |
+| PUT    | `/libros/:id/resena`  | Crea o reemplaza la mía: `{ "puntuacion": 1-5, "texto"?: "...máx. 1000" }`. Sin `texto` queda en null          |
+| DELETE | `/resenas/:id`        | La mía, o cualquiera si soy admin. `204`                                                                       |
+
+Reseñar exige haber tenido el libro prestado (devuelto o activo), sin importar el rol: si no, `403 RESENA_REQUIERE_PRESTAMO`. Orden de comprobaciones: libro (`404`), cuerpo (`400`), préstamo (`403`). El usuario sale del token; un `usuarioId` en el body se ignora. `puntuacion` debe ser un entero (`"5"` o `2.5` dan `400`). Solo el autor edita; el admin puede borrar (moderación) y, si la reseña no es suya, queda en la auditoría como `resena_eliminada`. `PUT`/`DELETE` limitan a 20 por minuto por usuario y las respuestas con token llevan `Cache-Control: private, no-store`. El texto es plano: el frontend lo muestra como texto, nunca como HTML.
 
 ### Préstamos — `/prestamos`
 

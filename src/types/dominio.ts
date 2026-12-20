@@ -42,6 +42,19 @@ export type LibroDetalle = Libro & { descripcion: string | null };
 // Solo lo devuelve GET /libros/populares
 export type LibroPopular = Libro & { prestamos_recientes: number };
 
+export type Resena = {
+    id: number;
+    libro_id: number;
+    usuario_id: number;
+    autor_nombre: string; // nombre de quien reseñó (JOIN); nunca el email
+    puntuacion: number; // 1 a 5
+    texto: string | null;
+    creado_en: Date;
+    actualizado_en: Date;
+};
+// El listado es público: no expone ids de usuario
+export type ResenaPublica = Omit<Resena, 'usuario_id'>;
+
 export type AutorConLibros = Autor & { libros_count: number };
 export type LibroBloqueado = { id: number; stock: number };
 // DatosLibro (lo que el servicio ya validó y entrega al repositorio) ahora sale del esquema:
@@ -81,6 +94,7 @@ export const ACCIONES_AUDITORIA = [
     'rol_cambiado',
     'password_cambiada',
     'usuario_eliminado',
+    'resena_eliminada',
 ] as const;
 export type AccionAuditoria = (typeof ACCIONES_AUDITORIA)[number];
 
