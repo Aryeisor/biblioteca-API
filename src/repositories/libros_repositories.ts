@@ -14,6 +14,7 @@ import type {
 import type { DatosLibro, FiltroLibros } from '../schemas/libros.js';
 import { patronContiene } from '../utils/busqueda.js';
 import { primeraFila } from '../utils/filas.js';
+import { subconsultaGeneros } from './sql_libro.js';
 
 // PR 7: las consultas simples (buscarPorId, crear, actualizar, eliminar, actualizarStock) usan Drizzle.
 // Se quedan en SQL a mano: `listar` (COUNT(*) OVER() para el total) y `bloquearPorId` / `cambiarStock`
@@ -28,14 +29,8 @@ const columnasLibro = {
     stock: libros.stock,
     autor_id: libros.autor_id,
     autor: autores.nombre,
-    // Subconsulta y no JOIN: un libro con 3 géneros saldría en 3 filas. "libros"."id" a mano (no ${libros.id}) para
-    // no depender de cómo Drizzle califica las columnas. COALESCE: sin géneros daría null y la API promete [].
-    // El driver pg convierte json a arreglo de JavaScript solo.
-    generos: sql<
-        GeneroLibro[]
-    >`COALESCE((SELECT json_agg(json_build_object('id', g.id, 'nombre', g.nombre) ORDER BY g.nombre, g.id)
-        FROM libro_generos lg JOIN generos g ON g.id = lg.genero_id
-        WHERE lg.libro_id = "libros"."id"), '[]'::json)`,
+    // "libros"."id" a mano (no ${libros.id}) para no depender de cómo Drizzle califica las columnas.
+    generos: sql<GeneroLibro[]>`${sql.raw(subconsultaGeneros('"libros"."id"'))}`,
 };
 
 const columnasDetalle = { ...columnasLibro, descripcion: libros.descripcion };
@@ -88,9 +83,7 @@ export const listar = async (
 
     const { rows } = await pool.query<FilaConTotal<Libro>>(
         `SELECT l.id, l.titulo, l.isbn, l.stock, l.autor_id, a.nombre AS autor,
-            COALESCE((SELECT json_agg(json_build_object('id', g.id, 'nombre', g.nombre) ORDER BY g.nombre, g.id)
-                      FROM libro_generos lg JOIN generos g ON g.id = lg.genero_id
-                      WHERE lg.libro_id = l.id), '[]'::json) AS generos,
+            ${subconsultaGeneros('l.id')} AS generos,
             COUNT(*) OVER() AS total
      FROM libros l
      JOIN autores a ON a.id = l.autor_id
