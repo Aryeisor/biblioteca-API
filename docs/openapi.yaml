@@ -527,6 +527,46 @@ paths:
         '409':
           $ref: '#/components/responses/Conflicto'
 
+  /libros/populares:
+    get:
+      tags: [Libros]
+      operationId: listarLibrosPopulares
+      security: []
+      summary: Los libros más prestados en los últimos 30 días
+      description: |
+        Pública. Cuenta los préstamos hechos en los últimos 30 días, devueltos o no; de más a menos, con
+        desempate por `id`. Sin préstamos en ese periodo, `data` es `[]`. Los datos se cachean: pueden ir
+        hasta unos 6 minutos atrasados.
+      parameters:
+        - name: limite
+          in: query
+          description: Cuántos libros devolver
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 10
+      responses:
+        '200':
+          description: Los libros más prestados
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: public, max-age=60
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LibroPopular'
+        '400':
+          $ref: '#/components/responses/Validacion'
+
   /libros/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -1390,6 +1430,17 @@ components:
           description: Géneros del libro, ordenados por nombre. Siempre un arreglo (`[]` si no tiene).
           items:
             $ref: '#/components/schemas/Genero'
+    # Solo lo devuelve GET /libros/populares
+    LibroPopular:
+      allOf:
+        - $ref: '#/components/schemas/Libro'
+        - type: object
+          required: [prestamos_recientes]
+          properties:
+            prestamos_recientes:
+              type: integer
+              minimum: 1
+              description: Préstamos hechos en los últimos 30 días
     # Solo lo devuelven el detalle (GET /libros/{id}) y las escrituras; el listado usa Libro.
     LibroDetalle:
       allOf:

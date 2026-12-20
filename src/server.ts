@@ -6,6 +6,8 @@ import { estaApagando, marcarApagando } from './config/estado.js';
 import { conectarRedis, cerrarRedis } from './config/redis.js';
 import { usarAlmacenLimites } from './middlewares/rateLimit.js';
 import { crearAlmacenRedis } from './limites/almacenRedis.js';
+import { usarCache } from './cache/cache.js';
+import { crearCacheRedis } from './cache/cacheRedis.js';
 
 const PORT = config.port;
 // Si las peticiones en curso no terminan en este tiempo, se fuerza la salida
@@ -20,16 +22,17 @@ try {
     process.exit(1);
 }
 
-// Redis guarda los contadores del rate limiting: así todas las instancias comparten el mismo límite.
-// Sin REDIS_URL se queda el almacén en memoria (solo correcto con una instancia).
+// Redis guarda los contadores del rate limiting (así todas las instancias comparten el mismo límite) y la
+// caché de libros populares. Sin REDIS_URL: contadores en memoria (solo una instancia) y sin caché.
 try {
     const redis = await conectarRedis();
     if (redis) {
         usarAlmacenLimites(crearAlmacenRedis(redis));
-        logger.info('rate limiting: contadores en Redis');
+        usarCache(crearCacheRedis(redis));
+        logger.info('rate limiting y caché en Redis');
     } else {
         logger.warn(
-            'REDIS_URL no definida: el rate limiting usa memoria (válido con una sola instancia)',
+            'REDIS_URL no definida: rate limiting en memoria (válido con una sola instancia) y sin caché',
         );
     }
 } catch (error) {

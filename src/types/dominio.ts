@@ -39,6 +39,9 @@ export type Libro = {
 
 export type LibroDetalle = Libro & { descripcion: string | null };
 
+// Solo lo devuelve GET /libros/populares
+export type LibroPopular = Libro & { prestamos_recientes: number };
+
 export type AutorConLibros = Autor & { libros_count: number };
 export type LibroBloqueado = { id: number; stock: number };
 // DatosLibro (lo que el servicio ya validó y entrega al repositorio) ahora sale del esquema:
