@@ -368,6 +368,7 @@ Cada usuario tiene un rol: `lector` (por defecto), `bibliotecario` o `admin`. El
 | Libros    | `GET /libros`, `GET /libros/:id`                                                      | no puede escribir                                                | `POST`, `PUT`, `PATCH /libros/:id/stock`             | lo anterior + `DELETE`           |
 | Usuarios  | —                                                                                     | solo su propio usuario (`GET /usuarios/:id`, `PUT`, `DELETE`)    | `GET /usuarios` + su propio usuario                  | todo + `PATCH /usuarios/:id/rol` |
 | Préstamos | —                                                                                     | `GET` (solo los suyos) y `POST` (a su nombre); no puede devolver | `GET` todos, `POST`, `PATCH /prestamos/:id/devolver` | igual que bibliotecario          |
+| Favoritos | —                                                                                     | `/favoritos` (solo los suyos)                                    | igual                                                | igual                            |
 | Auditoría | —                                                                                     | —                                                                | —                                                    | `GET /auditoria`                 |
 
 Reglas que no dependen solo del rol (las aplica el service, porque dependen del registro pedido):
@@ -544,6 +545,17 @@ El alta de usuarios se hace con `POST /auth/registrar`. Todas las rutas requiere
 Reglas: `nombre` obligatorio (máx. 100 caracteres); `email` obligatorio, con formato válido, único (máx. 150) y se guarda en minúsculas.
 
 `GET /usuarios` se pagina por offset igual que `GET /libros`: mismos parámetros (`pagina`, `limite`), mismas reglas y misma respuesta `{ data, paginacion }` (ver [paginación de libros](#paginación-de-get-libros)). Ordena por `id`. Filtros opcionales: `q` (texto dentro del nombre o del email, sin distinguir mayúsculas ni tildes) y `rol` (`lector`, `bibliotecario` o `admin`; otro valor da 400). Se combinan con AND.
+
+### Favoritos — `/favoritos`
+
+| Método | Ruta                  | Descripción                                                                                                  |
+| ------ | --------------------- | ------------------------------------------------------------------------------------------------------------ |
+| GET    | `/favoritos`          | Mis libros favoritos, paginados (`pagina`, `limite`), el más reciente primero; misma forma que `GET /libros` |
+| GET    | `/favoritos/ids`      | Solo los ids: `{ "data": [3, 7] }` (para pintar el corazón en el catálogo)                                   |
+| PUT    | `/favoritos/:libroId` | Marca un libro. Idempotente, `204`                                                                           |
+| DELETE | `/favoritos/:libroId` | Lo quita. Idempotente, `204` aunque no fuera favorito                                                        |
+
+Todas requieren token y sirven a cualquier rol. El usuario sale siempre del token: ninguna ruta recibe un `usuarioId`, así que no se pueden ver ni tocar los favoritos de otro. Libro inexistente al marcar: `404`. Máximo 1000 por usuario (`409 LIMITE_FAVORITOS`), por lo que `/favoritos/ids` nunca se trunca. Las respuestas llevan `Cache-Control: private, no-store` y `PUT`/`DELETE` tienen límite de 60 por minuto por usuario. No se audita (son acciones triviales y frecuentes). Un usuario con el token aún vigente tras ser borrado recibe `409 REGISTRO_RELACIONADO` al marcar.
 
 ### Préstamos — `/prestamos`
 

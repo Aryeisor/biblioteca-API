@@ -37,6 +37,19 @@ export const generos = pgTable('generos', {
     nombre: varchar('nombre', { length: 50 }).notNull(),
 });
 
+// Favoritos de cada usuario (migración 014). FKs y CASCADE los hace cumplir la base.
+export const favoritos = pgTable(
+    'favoritos',
+    {
+        usuario_id: integer('usuario_id').notNull(),
+        libro_id: integer('libro_id').notNull(),
+        creado_en: timestamp('creado_en', { withTimezone: true, mode: 'date' })
+            .notNull()
+            .defaultNow(),
+    },
+    (t) => [primaryKey({ columns: [t.usuario_id, t.libro_id] })],
+);
+
 export const libro_generos = pgTable(
     'libro_generos',
     {
