@@ -20,6 +20,12 @@ export const listar = async (req: Request, res: Response): Promise<void> => {
     );
 };
 
+export const populares = async (req: Request, res: Response): Promise<void> => {
+    const resultado = await service.populares({ limite: req.query.limite });
+    // Después del await: un 400 o un 500 no deben quedar cacheados
+    res.set('Cache-Control', 'public, max-age=60').json(resultado);
+};
+
 export const obtenerPorId = async (req: Request, res: Response): Promise<void> => {
     res.json(await service.obtener(req.params.id));
 };

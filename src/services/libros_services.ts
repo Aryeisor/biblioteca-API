@@ -3,8 +3,66 @@ import * as autoresRepo from '../repositories/autores_repositories.js';
 import * as generosRepo from '../repositories/generos_repositories.js';
 import { AppError } from '../utils/AppError.js';
 import { validarId, parsear } from '../schemas/comunes.js';
-import { esquemaLibro, esquemaStockObligatorio, esquemaFiltroLibros } from '../schemas/libros.js';
+import {
+    esquemaLibro,
+    esquemaStockObligatorio,
+    esquemaFiltroLibros,
+    esquemaPopulares,
+} from '../schemas/libros.js';
+import { cache } from '../cache/cache.js';
+import { logger } from '../config/logger.js';
+import { conTope } from '../utils/tope.js';
+import type { LibroPopular } from '../types/dominio.js';
 import { paginarOffset, type ParametrosPagina } from '../utils/paginacion.js';
+
+export const DIAS_VENTANA = 30;
+export const TOPE = 20;
+export const TTL_SEGUNDOS = 300;
+// v1: si cambia la forma del dato, subir la versión para que el código nuevo no lea la caché vieja.
+export const CLAVE_POPULARES = 'populares:v1';
+const TIEMPO_MAXIMO_CACHE_MS = 500;
+
+// Cualquier fallo de la caché (caída, colgada, contenido corrupto) equivale a "no está".
+const leerPopulares = async (): Promise<LibroPopular[] | undefined> => {
+    try {
+        const crudo = await conTope(cache().obtener(CLAVE_POPULARES), TIEMPO_MAXIMO_CACHE_MS);
+        if (crudo === null) return undefined;
+        const valor: unknown = JSON.parse(crudo);
+        if (Array.isArray(valor)) return valor as LibroPopular[];
+        logger.warn('caché de populares: contenido inesperado');
+    } catch (err) {
+        logger.warn({ err }, 'caché de populares: no se pudo leer');
+    }
+    return undefined;
+};
+
+const calcularPopulares = async (): Promise<LibroPopular[]> => {
+    const filas = await repo.populares(DIAS_VENTANA, TOPE);
+    try {
+        await conTope(
+            cache().guardar(CLAVE_POPULARES, JSON.stringify(filas), TTL_SEGUNDOS),
+            TIEMPO_MAXIMO_CACHE_MS,
+        );
+    } catch (err) {
+        logger.warn({ err }, 'caché de populares: no se pudo guardar');
+    }
+    return filas;
+};
+
+// Al vencer el TTL llegan muchas peticiones a la vez: comparten un solo cálculo (por instancia).
+let calculoEnCurso: Promise<LibroPopular[]> | undefined;
+
+export const populares = async ({ limite }: { limite?: unknown } = {}) => {
+    const filtro = parsear(esquemaPopulares, { limite });
+    let filas = await leerPopulares();
+    if (!filas) {
+        calculoEnCurso ??= calcularPopulares().finally(() => {
+            calculoEnCurso = undefined;
+        });
+        filas = await calculoEnCurso;
+    }
+    return { data: filas.slice(0, filtro.limite) };
+};
 
 const verificarAutor = async (autorId: number) => {
     const autor = await autoresRepo.buscarPorId(autorId);
