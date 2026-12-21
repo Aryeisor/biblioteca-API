@@ -5,13 +5,17 @@
 // - Los tests del backend hacen TRUNCATE de todas las tablas: borrarían los datos del E2E.
 // - El E2E necesita datos realistas (libros, autores, un bibliotecario); los tests del backend, tablas vacías.
 // - Como se recrea en segundos, un test E2E que se corta a la mitad no deja basura para el siguiente.
+import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
+import { createClient } from 'redis';
+import { CLAVE_POPULARES } from '../src/cache/cache.js';
+import { PREFIJO_CACHE } from '../src/cache/cacheRedis.js';
 import { aplicarMigraciones } from '../src/migraciones/ejecutor.js';
 
 process.loadEnvFile('.env.e2e');
 
-const { DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME } = process.env;
+const { DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, REDIS_URL } = process.env;
 
 // Protección: este script BORRA la base. Nunca debe poder apuntar a desarrollo o producción.
 if (!DB_NAME?.endsWith('_e2e')) {
@@ -58,6 +62,17 @@ const CUENTAS_E2E = [
     },
 ] as const;
 
+const EMAIL_LECTOR = CUENTAS_E2E[2].email;
+
+// Autores de reseñas y préstamos de demostración. Aparte de CUENTAS_E2E: nadie puede entrar con ellos
+// (contraseña aleatoria), así que no hay más credenciales públicas.
+const LECTORES_DEMO = [
+    { nombre: 'Ana Torres', email: 'ana.torres@biblioteca.test' },
+    { nombre: 'Beto Ruiz', email: 'beto.ruiz@biblioteca.test' },
+    { nombre: 'Carla Mendoza', email: 'carla.mendoza@biblioteca.test' },
+] as const;
+const [ANA, BETO, CARLA] = LECTORES_DEMO.map((l) => l.email) as [string, string, string];
+
 const AUTORES = ['Gabriel García Márquez', 'Julio Cortázar', 'Jorge Luis Borges', 'Isabel Allende'];
 
 // Géneros de cada libro por título (los ids salen de la migración, por eso se buscan por nombre).
@@ -71,12 +86,32 @@ const GENEROS_LIBRO: Record<string, string[]> = {
     'El Aleph': ['Cuento'],
 };
 
-// [título, isbn, índice del autor, stock, descripción]. Uno agotado (stock 0) para probar "Agotado" y el filtro.
-// La descripción es opcional (null = libro sin descripción): algunos quedan sin ella para probar ese caso.
 // Favoritos de la cuenta lector (por título), para que el frontend tenga "Tus favoritos" desde el primer día.
 // Los demás roles quedan sin favoritos a propósito: prueba el estado vacío.
 const FAVORITOS_LECTOR = ['Rayuela', 'Cien años de soledad'];
 
+// Cada fila es un préstamo DEVUELTO (el stock de LIBROS no cambia) y, si trae puntuación, la reseña
+// de esa persona: [email, título, días atrás del préstamo, puntuación, texto].
+// Los días son relativos para que sigan dentro de la ventana de populares (30). Mínimo 5: la
+// devolución es 5 días después y no puede quedar en el futuro.
+// Cubre: Top 4 > 3 > 2 > 1, reseña sin texto, una sola reseña, préstamo sin reseñas y uno fuera de la
+// ventana. El Lector E2E tuvo Rayuela y no la reseñó; Bestiario no lo ha tenido (403 al reseñar).
+const ACTIVIDAD: [string, string, number, number | null, string | null][] = [
+    [EMAIL_LECTOR, 'Cien años de soledad', 28, 5, 'Macondo se queda contigo mucho después.'],
+    [ANA, 'Cien años de soledad', 22, 5, 'Una segunda lectura lo mejora todavía más.'],
+    [BETO, 'Cien años de soledad', 15, 4, 'Ayuda dibujar el árbol genealógico.'],
+    [CARLA, 'Cien años de soledad', 9, 4, null],
+    [ANA, 'Rayuela', 18, 3, null],
+    [BETO, 'Rayuela', 12, 4, 'Leerla a saltos cambia la historia.'],
+    [EMAIL_LECTOR, 'Rayuela', 7, null, null],
+    [CARLA, 'Ficciones', 20, 5, 'Cada cuento da para una tarde entera.'],
+    [ANA, 'Ficciones', 8, null, null],
+    [BETO, 'El Aleph', 6, null, null],
+    [CARLA, 'Crónica de una muerte anunciada', 45, null, null],
+];
+
+// [título, isbn, índice del autor, stock, descripción]. Uno agotado (stock 0) para probar "Agotado" y el filtro.
+// La descripción es opcional (null = libro sin descripción): algunos quedan sin ella para probar ese caso.
 const LIBROS: [string, string, number, number, string | null][] = [
     [
         'Cien años de soledad',
@@ -145,6 +180,12 @@ async function recrearYSembrar(): Promise<void> {
                 [cuenta.nombre, cuenta.email, await bcrypt.hash(cuenta.password, 10), cuenta.rol],
             );
         }
+        for (const { nombre, email } of LECTORES_DEMO) {
+            await db.query(
+                "INSERT INTO usuarios (nombre, email, password, rol) VALUES ($1, $2, $3, 'lector')",
+                [nombre, email, await bcrypt.hash(randomUUID(), 10)],
+            );
+        }
         const idsAutores: number[] = [];
         for (const nombre of AUTORES) {
             const { rows } = await db.query<{ id: number }>(
@@ -172,13 +213,38 @@ async function recrearYSembrar(): Promise<void> {
         const favoritos = await db.query(
             `INSERT INTO favoritos (usuario_id, libro_id)
              SELECT u.id, l.id FROM usuarios u, libros l WHERE u.email = $1 AND l.titulo = ANY($2)`,
-            [CUENTAS_E2E.find((c) => c.rol === 'lector')?.email, FAVORITOS_LECTOR],
+            [EMAIL_LECTOR, FAVORITOS_LECTOR],
         );
         if (favoritos.rowCount !== FAVORITOS_LECTOR.length)
             throw new Error('Algún libro de FAVORITOS_LECTOR no existe');
+        let resenas = 0;
+        for (const [email, titulo, dias, puntuacion, texto] of ACTIVIDAD) {
+            const prestamo = await db.query(
+                `INSERT INTO prestamos (usuario_id, libro_id, fecha_prestamo, fecha_vencimiento, fecha_devolucion)
+                 SELECT u.id, l.id, t.inicio, t.inicio + INTERVAL '14 days', t.inicio + INTERVAL '5 days'
+                 FROM usuarios u, libros l, (SELECT NOW() - make_interval(days => $3::int) AS inicio) t
+                 WHERE u.email = $1 AND l.titulo = $2`,
+                [email, titulo, dias],
+            );
+            if (prestamo.rowCount !== 1)
+                throw new Error(`No se pudo crear el préstamo de "${titulo}" para ${email}`);
+            if (puntuacion === null) continue;
+            // Fechada el día de la devolución: orden realista y sin verse como editada.
+            const resena = await db.query(
+                `INSERT INTO resenas (usuario_id, libro_id, puntuacion, texto, creado_en, actualizado_en)
+                 SELECT u.id, l.id, $3, $4, t.fecha, t.fecha
+                 FROM usuarios u, libros l, (SELECT NOW() - make_interval(days => $5::int) AS fecha) t
+                 WHERE u.email = $1 AND l.titulo = $2`,
+                [email, titulo, puntuacion, texto, dias - 5],
+            );
+            if (resena.rowCount !== 1)
+                throw new Error(`No se pudo crear la reseña de "${titulo}" para ${email}`);
+            resenas++;
+        }
         await db.query('COMMIT');
         console.log(
-            `Datos cargados: ${CUENTAS_E2E.length} cuentas, ${AUTORES.length} autores, ${LIBROS.length} libros`,
+            `Datos cargados: ${CUENTAS_E2E.length} cuentas, ${LECTORES_DEMO.length} lectores de demostración, ` +
+                `${AUTORES.length} autores, ${LIBROS.length} libros, ${ACTIVIDAD.length} préstamos, ${resenas} reseñas`,
         );
     } catch (error) {
         await db.query('ROLLBACK').catch(() => {});
@@ -188,9 +254,29 @@ async function recrearYSembrar(): Promise<void> {
     }
 }
 
+// La caché del Top sobrevive a la base: sin esto la API serviría datos viejos hasta 5 minutos.
+// Si Redis no está, solo se avisa: la caché es opcional.
+async function vaciarCachePopulares(): Promise<void> {
+    if (!REDIS_URL) return;
+    const redis = createClient({
+        url: REDIS_URL,
+        socket: { connectTimeout: 2_000, reconnectStrategy: false },
+    });
+    redis.on('error', () => {});
+    try {
+        await redis.connect();
+        await redis.del(`${PREFIJO_CACHE}${CLAVE_POPULARES}`);
+    } catch {
+        console.warn('No se pudo vaciar la caché de populares en Redis (expira sola en 5 minutos)');
+    } finally {
+        if (redis.isOpen) redis.destroy();
+    }
+}
+
 try {
     await crearBaseSiFalta();
     await recrearYSembrar();
+    await vaciarCachePopulares();
 } catch (error) {
     console.error(
         'No se pudo preparar la base E2E:',

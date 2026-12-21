@@ -920,7 +920,7 @@ Qué se aplicó en cada fase del proyecto y dónde verlo en este README.
 - **Errores por campo** (`errores[]` en los 400), `GET /auth/me`, autores paginados con búsqueda, filtros y orden en libros, búsqueda de usuarios sin tildes
 - **Vencimiento de préstamos** (`fecha_vencimiento`, `vencido`), límite de préstamos activos por persona y `GET /config` público con la política
 - **OpenAPI** en `docs/openapi.yaml` con un test que comprueba que cada ruta documentada existe
-- **Base E2E:** `npm run db:e2e` recrea `biblioteca_e2e` con datos fijos para las pruebas de punta a punta del frontend; se niega a correr si la base no termina en `_e2e`
+- **Base E2E:** `npm run db:e2e` recrea `biblioteca_e2e` con datos fijos para las pruebas de punta a punta del frontend (cuentas, autores, libros, favoritos, préstamos devueltos y reseñas) y vacía la caché de populares; se niega a correr si la base no termina en `_e2e`
 
 ## Próximos pasos
 
