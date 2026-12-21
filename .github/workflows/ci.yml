@@ -104,3 +104,10 @@ jobs:
 
       - name: Tests
         run: npm test
+
+      # El CI E2E del frontend usa el seed de main: aquí se detecta si una migración lo rompe.
+      - name: Sembrar base E2E
+        run: |
+          cp .env.e2e.example .env.e2e
+          sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=postgres_ci/' .env.e2e
+          npm run db:e2e
