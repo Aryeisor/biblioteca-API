@@ -6,6 +6,10 @@ export type Cache = {
     guardar: (clave: string, valor: string, ttlSegundos: number) => Promise<void>;
 };
 
+// Aquí y no en el servicio: db/e2e.ts la borra al re-sembrar.
+// v1: si cambia la forma del dato, subir la versión para que el código nuevo no lea la caché vieja.
+export const CLAVE_POPULARES = 'populares:v1';
+
 // Por defecto (sin REDIS_URL): no guarda nada y todo se lee de la base.
 export const cacheNula: Cache = {
     obtener: () => Promise.resolve(null),

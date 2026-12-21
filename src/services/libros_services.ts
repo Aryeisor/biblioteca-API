@@ -9,7 +9,7 @@ import {
     esquemaFiltroLibros,
     esquemaPopulares,
 } from '../schemas/libros.js';
-import { cache } from '../cache/cache.js';
+import { cache, CLAVE_POPULARES } from '../cache/cache.js';
 import { logger } from '../config/logger.js';
 import { conTope } from '../utils/tope.js';
 import type { LibroPopular } from '../types/dominio.js';
@@ -18,8 +18,7 @@ import { paginarOffset, type ParametrosPagina } from '../utils/paginacion.js';
 export const DIAS_VENTANA = 30;
 export const TOPE = 20;
 export const TTL_SEGUNDOS = 300;
-// v1: si cambia la forma del dato, subir la versión para que el código nuevo no lea la caché vieja.
-export const CLAVE_POPULARES = 'populares:v1';
+export { CLAVE_POPULARES };
 const TIEMPO_MAXIMO_CACHE_MS = 500;
 
 // Cualquier fallo de la caché (caída, colgada, contenido corrupto) equivale a "no está".
