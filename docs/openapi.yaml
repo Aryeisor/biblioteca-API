@@ -1742,6 +1742,30 @@ components:
           type: object
           additionalProperties: true
           description: Datos mínimos de cada acción (p. ej. `de` y `a` en `rol_cambiado`)
+    ResenaPublica:
+      type: object
+      required: [id, libro_id, autor_nombre, puntuacion, texto, creado_en, actualizado_en]
+      properties:
+        id:
+          type: integer
+        libro_id:
+          type: integer
+        autor_nombre:
+          type: string
+        puntuacion:
+          type: integer
+          minimum: 1
+          maximum: 5
+        texto:
+          type: string
+          nullable: true
+        creado_en:
+          type: string
+          format: date-time
+        actualizado_en:
+          type: string
+          format: date-time
+
     Resena:
       type: object
       required:
@@ -1753,7 +1777,6 @@ components:
           type: integer
         usuario_id:
           type: integer
-          description: Solo en mi reseña (`/libros/{id}/resena`); el listado público no lo trae
         autor_nombre:
           type: string
         puntuacion:
@@ -1834,7 +1857,7 @@ components:
         data:
           type: array
           items:
-            $ref: '#/components/schemas/Resena'
+            $ref: '#/components/schemas/ResenaPublica'
         paginacion:
           $ref: '#/components/schemas/PaginacionPagina'
     PaginaUsuarios:
