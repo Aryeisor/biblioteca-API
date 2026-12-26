@@ -522,7 +522,11 @@ describe('Libros: géneros', () => {
 
     before(async () => {
         const { body } = await api.get('/generos');
-        const por = (n: string): Gen => body.data.find((g: Gen) => g.nombre === n);
+        // Solo id y nombre: libros_count no viene en los géneros de un libro
+        const por = (n: string): Gen => {
+            const { id, nombre } = body.data.find((g: Gen) => g.nombre === n);
+            return { id, nombre };
+        };
         [cuento, ensayo, poesia] = [por('Cuento'), por('Ensayo'), por('Poesía')];
     });
 

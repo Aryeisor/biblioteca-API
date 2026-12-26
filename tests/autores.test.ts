@@ -141,6 +141,16 @@ describe('Autores: búsqueda y paginación', () => {
         assert.equal(res.body.paginacion.total, 0);
     });
 
+    // La regla vive en textoObligatorio: vale también para títulos, géneros y nombres de usuario
+    it('un nombre con el carácter nulo da 400 (no 500)', async () => {
+        const res = await api
+            .post('/autores')
+            .set('Authorization', `Bearer ${token}`)
+            .send({ nombre: 'Ana\0' });
+        assert.equal(res.status, 400);
+        assert.equal(res.body.code, 'VALIDACION_FALLIDA');
+    });
+
     it('?q= repetido (arreglo) da 400 y limite fuera de rango da 400', async () => {
         assert.equal((await api.get('/autores?q=a&q=b')).status, 400);
         assert.equal((await api.get('/autores').query({ limite: 5000 })).status, 400);

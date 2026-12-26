@@ -26,6 +26,8 @@ export type FilaConTotal<T> = T & { total: string };
 export type Autor = { id: number; nombre: string; created_at: Date };
 
 export type GeneroLibro = { id: number; nombre: string };
+// Solo lo devuelve GET /generos
+export type GeneroConLibros = GeneroLibro & { libros_count: number };
 
 export type Libro = {
     id: number;

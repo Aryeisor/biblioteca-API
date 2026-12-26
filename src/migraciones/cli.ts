@@ -55,6 +55,7 @@ const main = async (): Promise<void> => {
 };
 
 main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
+    // Sin conexión, pg lanza un AggregateError con el mensaje vacío: se muestra el error entero (ECONNREFUSED)
+    console.error(error instanceof Error && error.message ? error.message : error);
     process.exitCode = 1;
 });

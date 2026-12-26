@@ -417,7 +417,7 @@ paths:
       operationId: listarGeneros
       security: []
       summary: Lista los géneros (ordenados por nombre)
-      description: Pública. Lista cerrada sembrada por migración, sin paginación y sin CRUD.
+      description: Pública y sin paginación. `libros_count` es el número de libros con ese género.
       responses:
         '200':
           description: Todos los géneros
@@ -430,7 +430,89 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/Genero'
+                      $ref: '#/components/schemas/GeneroConLibros'
+    post:
+      tags: [Géneros]
+      operationId: crearGenero
+      summary: Crea un género
+      description: Requiere bibliotecario o admin. Un nombre repetido (sin distinguir mayúsculas, tildes ni espacios repetidos) da 409 REGISTRO_DUPLICADO.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GeneroEntrada'
+      responses:
+        '201':
+          description: Género creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Genero'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+
+  /generos/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Géneros]
+      operationId: actualizarGenero
+      summary: Renombra un género
+      description: Requiere bibliotecario o admin. El cambio se ve en todos los libros que lo tienen.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GeneroEntrada'
+      responses:
+        '200':
+          description: Género actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Genero'
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+    delete:
+      tags: [Géneros]
+      operationId: eliminarGenero
+      summary: Elimina un género
+      description: Solo admin. Un género con libros no se puede borrar (409 REGISTRO_RELACIONADO).
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Género eliminado
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
 
   /libros:
     get:
@@ -1514,6 +1596,24 @@ components:
           type: integer
         nombre:
           type: string
+    GeneroConLibros:
+      allOf:
+        - $ref: '#/components/schemas/Genero'
+        - type: object
+          required: [libros_count]
+          properties:
+            libros_count:
+              type: integer
+              minimum: 0
+              description: Cuántos libros tienen este género
+    GeneroEntrada:
+      type: object
+      required: [nombre]
+      properties:
+        nombre:
+          type: string
+          minLength: 1
+          maxLength: 50
     Libro:
       type: object
       required: [id, titulo, isbn, stock, autor_id, autor, generos]

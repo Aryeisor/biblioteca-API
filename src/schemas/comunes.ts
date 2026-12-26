@@ -93,5 +93,11 @@ export const booleanoFiltro = (nombre: string) =>
     );
 
 // Texto obligatorio: se recorta (trim) y se valida DESPUÉS de recortar, como antes.
+// El carácter nulo se rechaza por lo mismo que en textoFiltro: PostgreSQL no lo admite y sería un 500.
 export const textoObligatorio = (obligatorio: string, max: number, excede: string) =>
-    z.string(obligatorio).trim().min(1, obligatorio).max(max, excede);
+    z
+        .string(obligatorio)
+        .trim()
+        .min(1, obligatorio)
+        .max(max, excede)
+        .refine((v) => !v.includes('\0'), 'El texto tiene caracteres no válidos');
