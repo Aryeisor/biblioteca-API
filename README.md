@@ -365,6 +365,7 @@ Cada usuario tiene un rol: `lector` (por defecto), `bibliotecario` o `admin`. El
 | --------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- | -------------------------------- |
 | Auth      | `POST /auth/registrar`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` | —                                                                  | —                                                    | —                                |
 | Autores   | `GET /autores`, `GET /autores/:id`                                                    | no puede escribir                                                  | `POST`, `PUT`                                        | `POST`, `PUT`, `DELETE`          |
+| Géneros   | `GET /generos`                                                                        | no puede escribir                                                  | `POST`, `PUT`                                        | `POST`, `PUT`, `DELETE`          |
 | Libros    | `GET /libros`, `GET /libros/:id`                                                      | no puede escribir                                                  | `POST`, `PUT`, `PATCH /libros/:id/stock`             | lo anterior + `DELETE`           |
 | Usuarios  | —                                                                                     | solo su propio usuario (`GET /usuarios/:id`, `PUT`, `DELETE`)      | `GET /usuarios` + su propio usuario                  | todo + `PATCH /usuarios/:id/rol` |
 | Préstamos | —                                                                                     | `GET` (solo los suyos) y `POST` (a su nombre); no puede devolver   | `GET` todos, `POST`, `PATCH /prestamos/:id/devolver` | igual que bibliotecario          |
@@ -459,6 +460,17 @@ Reglas: `nombre` obligatorio (máx. 100 caracteres).
 
 `GET /autores` se pagina por offset igual que `GET /libros` (`pagina`, `limite`, respuesta `{ data, paginacion }`) y acepta `?q=` para buscar dentro del nombre sin distinguir mayúsculas ni tildes (ver [filtros de libros](#filtros-búsqueda-y-orden-de-get-libros)). Ordena por `id`. Cada autor trae `libros_count` (cuántos libros tiene registrados). Antes devolvía un arreglo con todos los autores: **el frontend debe leer `data`**; para un selector de autores conviene buscar con `?q=` en vez de cargarlos todos.
 
+### Géneros — `/generos`
+
+| Método | Ruta           | Descripción                                     | Body                     |
+| ------ | -------------- | ----------------------------------------------- | ------------------------ |
+| GET    | `/generos`     | Lista todos los géneros por nombre, sin paginar | —                        |
+| POST   | `/generos`     | Crea un género                                  | `{ "nombre": "Terror" }` |
+| PUT    | `/generos/:id` | Renombra un género                              | `{ "nombre": "..." }`    |
+| DELETE | `/generos/:id` | Elimina un género sin libros                    | —                        |
+
+Reglas: `nombre` obligatorio (máx. 50 caracteres) y único sin distinguir mayúsculas, tildes ni espacios repetidos: si ya existe, `409 REGISTRO_DUPLICADO`. Un género con libros no se borra (`409 REGISTRO_RELACIONADO`); `libros_count`, en cada género del listado, permite avisarlo antes. Tras renombrar, `GET /libros/populares` puede mostrar el nombre anterior hasta 5 minutos (caché en Redis).
+
 ### Libros — `/libros`
 
 | Método | Ruta                         | Descripción                                                              | Body                                                                                       |
@@ -475,7 +487,7 @@ Reglas: `nombre` obligatorio (máx. 100 caracteres).
 
 Reglas: `titulo` obligatorio (máx. 200 caracteres); `isbn` opcional y único (máx. 20); `autorId` debe existir (si no, 404); `stock` entero ≥ 0, por defecto 0 (en el PATCH es obligatorio); `descripcion` opcional, texto plano de máx. 2000 caracteres. La devuelven `GET /libros/:id`, `POST`, `PUT` y `PATCH /libros/:id/stock`, pero no el listado `GET /libros`. Ausente no la toca (en el `PUT` conserva la actual; en el `POST` queda `null`); `null` o `""` la borra.
 
-Géneros: `GET /generos` (público) devuelve `{ "data": [{ "id", "nombre" }] }` ordenado por nombre; es una lista cerrada sin CRUD. `POST` y `PUT /libros` aceptan `generoIds: [1, 3]` (máx. 10, repetidos se ignoran, un id inexistente da 404): ausente conserva los géneros (en el `POST`, queda sin ninguno), `[]` los quita todos y un arreglo reemplaza el conjunto. Todo libro, en el listado y en el detalle, trae `generos: [{ id, nombre }]` (siempre un arreglo, `[]` si no tiene).
+Géneros (ver [`/generos`](#géneros--generos)): `POST` y `PUT /libros` aceptan `generoIds: [1, 3]` (máx. 10, repetidos se ignoran, un id inexistente da 404): ausente conserva los géneros (en el `POST`, queda sin ninguno), `[]` los quita todos y un arreglo reemplaza el conjunto. Todo libro, en el listado y en el detalle, trae `generos: [{ id, nombre }]` (siempre un arreglo, `[]` si no tiene).
 
 #### Libros populares (`GET /libros/populares`)
 
@@ -768,14 +780,14 @@ Internamente, los services lanzan `AppError(status, message, code)` ([src/utils/
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `autores`        | Autores de los libros                                                                                                                         |
 | `libros`         | Libros con ISBN único y stock; cada uno pertenece a un autor                                                                                  |
-| `generos`        | Lista cerrada de géneros literarios, sembrada por la migración `013`                                                                          |
+| `generos`        | Géneros literarios; la migración `013` siembra los 10 iniciales                                                                               |
 | `libro_generos`  | Tabla puente libro ↔ género (clave primaria compuesta; se borra con el libro)                                                                 |
 | `usuarios`       | Usuarios de la biblioteca, con email único, columna `password` (hash bcrypt, nunca se devuelve) y `rol` (`lector`, `bibliotecario` o `admin`) |
 | `prestamos`      | Préstamos de libros a usuarios; `fecha_devolucion` vacía = no devuelto; `fecha_vencimiento` = fecha límite                                    |
 | `audit_log`      | Auditoría: quién hizo qué, cuándo y desde dónde; solo escritura (ver [Auditoría](#auditoría--auditoria))                                      |
 | `refresh_tokens` | Sesiones: huella SHA-256 del token, familia, vencimiento y marcas de uso/revocación (ver [Sesiones](#sesiones-access-token-y-refresh-token))  |
 
-El esquema se construye **solo con migraciones** ([db/migrations/](db/migrations/)): `000` es el esquema inicial y cada archivo posterior es un cambio (`001` rol, `002` índice compuesto `(usuario_id, id)` de préstamos, `003` índice único parcial que impide dos préstamos activos del mismo libro por usuario, `004` email único sin distinguir mayúsculas, `005` columna `updated_at` mantenida por trigger en autores/libros/usuarios, `006` `password` obligatoria, `007` tabla `refresh_tokens`, `008` tabla `audit_log`, `009` índice `(libro_id, id)` de préstamos para filtrar por libro, `010` extensión `unaccent` para buscar sin distinguir tildes, `011` fecha de vencimiento de los préstamos, `012` descripción de los libros, `013` géneros y tabla `libro_generos`). Las migraciones 004 y 006 fallan con un mensaje claro si tu base ya tiene datos que las incumplen (emails repetidos por mayúsculas o usuarios sin contraseña): arréglalos a mano y vuelve a ejecutar. No hay un `schema.sql` aparte que pueda quedar desactualizado.
+El esquema se construye **solo con migraciones** ([db/migrations/](db/migrations/)): `000` es el esquema inicial y cada archivo posterior es un cambio (`001` rol, `002` índice compuesto `(usuario_id, id)` de préstamos, `003` índice único parcial que impide dos préstamos activos del mismo libro por usuario, `004` email único sin distinguir mayúsculas, `005` columna `updated_at` mantenida por trigger en autores/libros/usuarios, `006` `password` obligatoria, `007` tabla `refresh_tokens`, `008` tabla `audit_log`, `009` índice `(libro_id, id)` de préstamos para filtrar por libro, `010` extensión `unaccent` para buscar sin distinguir tildes, `011` fecha de vencimiento de los préstamos, `012` descripción de los libros, `013` géneros y tabla `libro_generos`, `014` favoritos, `015` reseñas, `016` nombre de género único sin distinguir tildes). Las migraciones 004 y 006 fallan con un mensaje claro si tu base ya tiene datos que las incumplen (emails repetidos por mayúsculas o usuarios sin contraseña): arréglalos a mano y vuelve a ejecutar. No hay un `schema.sql` aparte que pueda quedar desactualizado.
 
 Cómo funciona el ejecutor ([src/migraciones/](src/migraciones/)):
 
@@ -789,7 +801,7 @@ Cómo funciona el ejecutor ([src/migraciones/](src/migraciones/)):
 ```
 db/
   init-test.ts        # crea la base de prueba (DB_NAME de .env.test) y recrea sus tablas
-  migrations/         # el esquema, versionado: 000 inicial, 001 rol, 002 índice, 003 préstamo único, 004 email, 005 updated_at, 006 password, 007 refresh_tokens, 008 audit_log, 009 índice por libro, 010 unaccent, 011 vencimiento
+  migrations/         # el esquema, versionado: 000 inicial, 001 rol, 002 índice, 003 préstamo único, 004 email, 005 updated_at, 006 password, 007 refresh_tokens, 008 audit_log, 009 índice por libro, 010 unaccent, 011 vencimiento, 012 descripción, 013 géneros, 014 favoritos, 015 reseñas, 016 géneros editables
   scripts/            # seed-rendimiento.sql: datos de prueba para medir consultas
 docs/
   openapi.yaml             # contrato de la API (OpenAPI 3.0.3) y flujo de autenticación del frontend
