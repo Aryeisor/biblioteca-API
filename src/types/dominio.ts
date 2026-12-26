@@ -43,7 +43,9 @@ export type Libro = {
     portada: Portada | null;
 };
 // Lo mismo tal como sale de la base: ahí portada es la clave del archivo (ver portadas/publica.ts)
-export type ConClave<T extends Libro> = Omit<T, 'portada'> & { portada: string | null };
+export type ConClave<T extends { portada: Portada | null }> = Omit<T, 'portada'> & {
+    portada: string | null;
+};
 
 // Resumen de reseñas: sin reseñas, total 0, promedio null (0 no existe en la escala 1-5) y distribución en ceros.
 export type ResumenResenas = {
@@ -148,6 +150,7 @@ export type Prestamo = {
     vencido: boolean; // sin devolver y con la fecha límite ya pasada
     libro_id: number;
     libro: string; // título (JOIN)
+    portada: Portada | null; // la del libro (JOIN)
     usuario_id: number;
     usuario: string; // nombre (JOIN)
 };
