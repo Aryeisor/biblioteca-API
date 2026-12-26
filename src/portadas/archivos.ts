@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { logger } from '../config/logger.js';
 import { almacenArchivos } from '../archivos/almacen.js';
 import { ANCHO_GRANDE, ANCHO_MINI, type PortadaProcesada } from './procesar.js';
 
@@ -31,4 +32,14 @@ export const eliminarPortada = async (clave: string): Promise<void> => {
     const { mini, grande } = archivosDe(clave);
     // Los dos a la vez: si uno falla, el otro se borra igual
     await Promise.all([almacenArchivos().eliminar(mini), almacenArchivos().eliminar(grande)]);
+};
+
+// Para cuando la respuesta ya no depende del borrado: un archivo de más no molesta a nadie, un 500 sí.
+export const descartarPortada = async (clave: string | null): Promise<void> => {
+    if (clave === null) return;
+    try {
+        await eliminarPortada(clave);
+    } catch (err) {
+        logger.error({ err, clave }, 'portadas: quedaron archivos sin borrar');
+    }
 };

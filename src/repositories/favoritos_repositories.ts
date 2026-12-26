@@ -2,7 +2,8 @@ import { and, count, desc, eq } from 'drizzle-orm';
 import pool from '../config/db.js';
 import { db } from '../orm/cliente.js';
 import { favoritos } from '../orm/esquema.js';
-import type { FilaConTotal, Libro } from '../types/dominio.js';
+import type { ConClave, FilaConTotal, Libro } from '../types/dominio.js';
+import { conPortada } from '../portadas/publica.js';
 import { subconsultaGeneros } from './sql_libro.js';
 
 // Todas reciben usuarioId como PRIMER parámetro, a propósito: que sea imposible olvidarlo.
@@ -47,9 +48,9 @@ export const listar = async (
     limite: number,
     offset: number,
 ): Promise<FilaConTotal<Libro>[]> => {
-    const { rows } = await pool.query<FilaConTotal<Libro>>(
+    const { rows } = await pool.query<FilaConTotal<ConClave<Libro>>>(
         `SELECT l.id, l.titulo, l.isbn, l.stock, l.autor_id, a.nombre AS autor,
-            ${subconsultaGeneros('l.id')} AS generos,
+            ${subconsultaGeneros('l.id')} AS generos, l.portada,
             COUNT(*) OVER() AS total
      FROM favoritos f
      JOIN libros l ON l.id = f.libro_id
@@ -59,7 +60,7 @@ export const listar = async (
      LIMIT $2 OFFSET $3`,
         [usuarioId, limite, offset],
     );
-    return rows;
+    return rows.map(conPortada);
 };
 
 export const ids = async (usuarioId: number, tope: number): Promise<number[]> => {

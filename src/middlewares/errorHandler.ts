@@ -52,6 +52,15 @@ const errorHandler: ErrorRequestHandler = (errOriginal: unknown, req, res, _next
         return;
     }
 
+    // Express lo diría en inglés. Vale para los dos topes: 100 kB en JSON y 5 MB en portadas.
+    if (leer(err, 'type') === 'entity.too.large') {
+        res.status(413).json({
+            code: 'CUERPO_DEMASIADO_GRANDE',
+            message: 'Lo que enviaste supera el tamaño permitido',
+        });
+        return;
+    }
+
     const status = leer(err, 'status');
     if (leer(err, 'expose') === true && typeof status === 'number') {
         res.status(status).json({
@@ -62,6 +71,8 @@ const errorHandler: ErrorRequestHandler = (errOriginal: unknown, req, res, _next
     }
 
     if (err instanceof AppError) {
+        // Con causa (ej. sharp no pudo abrir la imagen): el cliente recibe el 400 y el motivo queda en el log
+        if (err.cause) req.log.warn({ err }, 'petición rechazada');
         res.status(err.status).json({
             code: err.code,
             message: err.message,

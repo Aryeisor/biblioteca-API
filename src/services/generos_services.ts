@@ -2,6 +2,7 @@ import * as repo from '../repositories/generos_repositories.js';
 import { AppError } from '../utils/AppError.js';
 import { parsear, validarId } from '../schemas/comunes.js';
 import { esquemaNombreGenero } from '../schemas/generos.js';
+import { olvidarPopulares } from './libros_services.js';
 
 // Lista pequeña: sin paginación. Se envuelve en { data } como los demás listados.
 export const listar = async () => ({ data: await repo.listar() });
@@ -17,6 +18,7 @@ export const actualizar = async (id: unknown, nombre: unknown) => {
         parsear(esquemaNombreGenero, nombre, 'nombre'),
     );
     if (!genero) throw new AppError(404, 'Género no encontrado');
+    await olvidarPopulares();
     return genero;
 };
 
