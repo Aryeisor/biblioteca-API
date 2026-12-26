@@ -92,6 +92,10 @@ jobs:
       - name: Construir imagen Docker
         run: docker build -t biblioteca-api .
 
+      # sharp trae un binario distinto para Alpine: que la imagen se construya no prueba que cargue.
+      - name: Comprobar que sharp carga dentro de la imagen
+        run: docker run --rm biblioteca-api node -e "import('./dist/portadas/procesar.js').then(() => console.log('sharp ok'))"
+
       # .env.test está en .gitignore, así que en CI se genera desde el ejemplo.
       # La contraseña debe coincidir con POSTGRES_PASSWORD del servicio de arriba.
       - name: Crear .env.test para CI
