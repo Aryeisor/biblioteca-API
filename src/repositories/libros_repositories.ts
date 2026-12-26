@@ -4,6 +4,7 @@ import pool from '../config/db.js';
 import { db } from '../orm/cliente.js';
 import { autores, libro_generos, libros } from '../orm/esquema.js';
 import type {
+    ConClave,
     FilaConTotal,
     GeneroLibro,
     Id,
@@ -14,6 +15,7 @@ import type {
     ResumenResenas,
 } from '../types/dominio.js';
 import type { DatosLibro, FiltroLibros } from '../schemas/libros.js';
+import { conPortada } from '../portadas/publica.js';
 import { patronContiene } from '../utils/busqueda.js';
 import { primeraFila } from '../utils/filas.js';
 import { subconsultaGeneros, subconsultaResumenResenas } from './sql_libro.js';
@@ -33,6 +35,7 @@ const columnasLibro = {
     autor: autores.nombre,
     // "libros"."id" a mano (no ${libros.id}) para no depender de cómo Drizzle califica las columnas.
     generos: sql<GeneroLibro[]>`${sql.raw(subconsultaGeneros('"libros"."id"'))}`,
+    portada: libros.portada,
 };
 
 // resenas_resumen solo aquí: en columnasLibro llegaría a /libros, /favoritos y al Top cacheado.
@@ -88,9 +91,9 @@ export const listar = async (
     const direccion = filtro.direccion === 'desc' ? 'DESC' : 'ASC';
     const paginacion = `LIMIT ${agregar(limite)} OFFSET ${agregar(offset)}`;
 
-    const { rows } = await pool.query<FilaConTotal<Libro>>(
+    const { rows } = await pool.query<FilaConTotal<ConClave<Libro>>>(
         `SELECT l.id, l.titulo, l.isbn, l.stock, l.autor_id, a.nombre AS autor,
-            ${subconsultaGeneros('l.id')} AS generos,
+            ${subconsultaGeneros('l.id')} AS generos, l.portada,
             COUNT(*) OVER() AS total
      FROM libros l
      JOIN autores a ON a.id = l.autor_id
@@ -100,16 +103,16 @@ export const listar = async (
         params,
     );
 
-    return rows;
+    return rows.map(conPortada);
 };
 
 // Primero se agrupa y se recorta en prestamos, y solo después se hace el JOIN: autor y géneros se buscan
 // para `tope` libros y no para todos. libro_id desempata. ::int porque COUNT llega como string.
 // Devueltos o no: cuenta todo préstamo hecho en los últimos `dias`.
 export const populares = async (dias: number, tope: number): Promise<LibroPopular[]> => {
-    const { rows } = await pool.query<LibroPopular>(
+    const { rows } = await pool.query<ConClave<LibroPopular>>(
         `SELECT l.id, l.titulo, l.isbn, l.stock, l.autor_id, a.nombre AS autor,
-            ${subconsultaGeneros('l.id')} AS generos,
+            ${subconsultaGeneros('l.id')} AS generos, l.portada,
             p.cantidad::int AS prestamos_recientes
      FROM (
          SELECT libro_id, COUNT(*) AS cantidad
@@ -124,7 +127,7 @@ export const populares = async (dias: number, tope: number): Promise<LibroPopula
      ORDER BY p.cantidad DESC, p.libro_id`,
         [dias, tope],
     );
-    return rows;
+    return rows.map(conPortada);
 };
 
 // Solo comprueba que el libro existe: sin JOIN ni subconsultas (buscarPorId arma el detalle completo).
@@ -139,7 +142,7 @@ export const buscarPorId = async (id: number): Promise<LibroDetalle | undefined>
         .from(libros)
         .innerJoin(autores, eq(autores.id, libros.autor_id))
         .where(eq(libros.id, id));
-    return libro;
+    return libro && conPortada(libro);
 };
 
 // El libro y sus géneros se escriben juntos: o quedan los dos o ninguno (transacción).
@@ -188,10 +191,31 @@ export const actualizar = async (
         return fila;
     });
 
-export const eliminar = async (id: number): Promise<boolean> => {
-    const filas = await db.delete(libros).where(eq(libros.id, id)).returning({ id: libros.id });
-    return filas.length > 0;
+// Devuelve la clave de la portada para que el servicio borre sus archivos; undefined si el libro no existe.
+export const eliminar = async (id: number): Promise<{ portada: string | null } | undefined> => {
+    const [fila] = await db
+        .delete(libros)
+        .where(eq(libros.id, id))
+        .returning({ portada: libros.portada });
+    return fila;
 };
+
+// Devuelve la clave ANTERIOR; undefined si el libro no existe.
+// FOR UPDATE: dos subidas a la vez al mismo libro hacen fila. Sin él, las dos leerían la misma clave anterior y
+// los archivos de una quedarían sueltos para siempre.
+export const cambiarPortada = (
+    id: number,
+    clave: string | null,
+): Promise<{ portada: string | null } | undefined> =>
+    db.transaction(async (tx) => {
+        const [anterior] = await tx
+            .select({ portada: libros.portada })
+            .from(libros)
+            .where(eq(libros.id, id))
+            .for('update');
+        if (anterior) await tx.update(libros).set({ portada: clave }).where(eq(libros.id, id));
+        return anterior;
+    });
 
 export const actualizarStock = async (
     id: number,

@@ -29,6 +29,9 @@ export type GeneroLibro = { id: number; nombre: string };
 // Solo lo devuelve GET /generos
 export type GeneroConLibros = GeneroLibro & { libros_count: number };
 
+// Direcciones de los dos tamaños (300 px y hasta 600 px de ancho)
+export type Portada = { mini: string; grande: string };
+
 export type Libro = {
     id: number;
     titulo: string;
@@ -37,7 +40,10 @@ export type Libro = {
     autor_id: number;
     autor: string; // nombre del autor (JOIN)
     generos: GeneroLibro[]; // siempre un arreglo: [] si el libro no tiene géneros
+    portada: Portada | null;
 };
+// Lo mismo tal como sale de la base: ahí portada es la clave del archivo (ver portadas/publica.ts)
+export type ConClave<T extends Libro> = Omit<T, 'portada'> & { portada: string | null };
 
 // Resumen de reseñas: sin reseñas, total 0, promedio null (0 no existe en la escala 1-5) y distribución en ceros.
 export type ResumenResenas = {

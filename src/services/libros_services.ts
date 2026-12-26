@@ -10,6 +10,7 @@ import {
     esquemaPopulares,
 } from '../schemas/libros.js';
 import { cache, CLAVE_POPULARES } from '../cache/cache.js';
+import { descartarPortada } from '../portadas/archivos.js';
 import { logger } from '../config/logger.js';
 import { conTope } from '../utils/tope.js';
 import type { LibroPopular } from '../types/dominio.js';
@@ -61,6 +62,17 @@ export const populares = async ({ limite }: { limite?: unknown } = {}) => {
         filas = await calculoEnCurso;
     }
     return { data: filas.slice(0, filtro.limite) };
+};
+
+// Al cambiar algo que se ve en el Top y no puede esperar 5 minutos (una portada, el nombre de un género).
+// Si falla no pasa nada grave: la clave vence sola.
+// shortcut: un cálculo que ya iba en curso puede volver a guardar lo viejo; dura como mucho el TTL.
+export const olvidarPopulares = async (): Promise<void> => {
+    try {
+        await conTope(cache().borrar(CLAVE_POPULARES), TIEMPO_MAXIMO_CACHE_MS);
+    } catch (err) {
+        logger.warn({ err }, 'caché de populares: no se pudo borrar');
+    }
 };
 
 const verificarAutor = async (autorId: number) => {
@@ -132,4 +144,5 @@ export const actualizar = async (id: unknown, datos: unknown) => {
 export const eliminar = async (id: unknown) => {
     const eliminado = await repo.eliminar(validarId(id));
     if (!eliminado) throw new AppError(404, 'Libro no encontrado');
+    await descartarPortada(eliminado.portada);
 };

@@ -11,4 +11,7 @@ export const crearCacheRedis = (cliente: ClienteRedis): Cache => ({
             expiration: { type: 'EX', value: ttlSegundos },
         });
     },
+    borrar: async (clave) => {
+        await cliente.del(`${PREFIJO_CACHE}${clave}`);
+    },
 });

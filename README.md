@@ -39,7 +39,7 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
 | Base de datos | `pg` (pool y transacciones), SQL a mano en `src/repositories/` (autores y libros: Drizzle) |
 | Autenticación | `jsonwebtoken` (HS256) · `bcryptjs` · RBAC propio (`authorize`)                            |
 | Seguridad     | `helmet` · `cors` con lista de orígenes · rate limiting propio (Redis o memoria)           |
-| Imágenes      | `sharp`: portadas a WebP en dos tamaños (todavía sin rutas)                                |
+| Imágenes      | `sharp`: portadas a WebP en dos tamaños                                                    |
 | Configuración | `dotenv` + validación propia de variables en `src/config/env.ts`                           |
 | Logs          | `pino` + `pino-http` (`pino-pretty` en desarrollo)                                         |
 | Pruebas       | `node:test` + `node:assert/strict` + `supertest`                                           |
@@ -84,6 +84,10 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
    # Redis para el rate limiting y la caché de populares (opcional; sin ella: memoria del proceso y sin caché)
    # REDIS_URL=redis://localhost:6379
 
+   # Portadas (opcionales): carpeta donde se guardan y dirección pública desde la que se piden
+   # ARCHIVOS_DIR=archivos
+   # ARCHIVOS_URL=http://localhost:3000/archivos
+
    DB_HOST=localhost
    DB_PORT=5432
    DB_USER=postgres
@@ -112,7 +116,7 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
 
    Al arrancar, `src/config/env.ts` valida la configuración y la app se detiene con un mensaje claro si algo está mal:
 
-   - Todas las variables de arriba son obligatorias, salvo `TRUST_PROXY`, `CORS_ORIGINS`, `LOG_LEVEL`, `REDIS_URL`, `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS` y `PRESTAMOS_MAX_ACTIVOS`; si falta alguna, indica cuáles.
+   - Todas las variables de arriba son obligatorias, salvo `TRUST_PROXY`, `CORS_ORIGINS`, `LOG_LEVEL`, `REDIS_URL`, `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS`, `PRESTAMOS_MAX_ACTIVOS`, `ARCHIVOS_DIR` y `ARCHIVOS_URL`; si falta alguna, indica cuáles.
    - `PORT` y `DB_PORT` deben ser enteros entre 1 y 65535.
    - `JWT_SECRET` debe tener al menos 32 caracteres.
    - `TRUST_PROXY` es opcional (por defecto `0`) y debe ser un entero ≥ 0. Ver [IP real detrás de un proxy](#ip-real-detrás-de-un-proxy-trust_proxy).
@@ -121,6 +125,7 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
    - `REFRESH_TOKEN_DIAS` es opcional (por defecto `7`) y debe ser un entero entre 1 y 90. Ver [Sesiones](#sesiones-access-token-y-refresh-token).
    - `PRESTAMO_DIAS` (por defecto `14`) y `PRESTAMOS_MAX_ACTIVOS` (por defecto `3`) son opcionales. Ver [Préstamos](#préstamos--prestamos).
    - `REDIS_URL` es opcional y, si se define, debe ser una URL `redis://` o `rediss://`. Ver [Rate limiting](#rate-limiting).
+   - `ARCHIVOS_DIR` (por defecto `archivos`) y `ARCHIVOS_URL` (por defecto `http://localhost:PORT/archivos`) son opcionales. Ver [Portadas](#portadas-librosidportada).
 
 4. Crear la base de datos en PostgreSQL (desde psql o pgAdmin):
 
@@ -172,6 +177,7 @@ Requisito: [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 
 - **Las migraciones se aplican solas en cada arranque.** El servicio `migrar` ejecuta las migraciones pendientes y termina; la API no arranca hasta que termina bien. Si ya tenías un volumen creado con la versión anterior (sin registro de migraciones), o borras los datos con `docker compose down -v`, o anotas el estado actual con `docker compose run --rm migrar node dist/migraciones/cli.js baseline 003`.
 - **Redis guarda los contadores del rate limiting y la caché de libros populares.** Compose lo levanta, le fija `REDIS_URL=redis://redis:6379` a la API y espera a que esté sano antes de arrancarla. No tiene persistencia a propósito: si se reinicia, los contadores empiezan en 0. Su puerto solo se publica en `127.0.0.1:6379` (no en la red) para poder usarlo desde tu equipo: `docker compose up -d redis` basta para correr `npm run dev` o los tests con Redis.
+- **Las portadas viven en su propio volumen (`archivos`).** Respáldalo junto con el de la base: uno sin el otro deja libros sin imagen. `docker compose down -v` borra los dos.
 - **La base del contenedor es independiente de tu PostgreSQL local.** Tienen datos distintos aunque se llamen igual. Compose fija `DB_HOST=db` (el nombre del servicio) y `DB_PORT=5432`, así que los valores de `DB_HOST` y `DB_PORT` de tu `.env` solo se usan al correr la API sin Docker.
 
 | Comando                      | Qué hace                                                                      |
@@ -209,6 +215,7 @@ Los tests usan el test runner nativo de Node (`node:test` con `node:assert/stric
    CORS_ORIGINS=http://localhost:5173
    LOG_LEVEL=silent
    REDIS_URL=redis://localhost:6379
+   ARCHIVOS_DIR=archivos-test
    ```
 
    `LOG_LEVEL=silent` evita que los logs llenen la salida de `npm test`. `REDIS_URL` es para los tests de Redis (almacén de límites y caché) (`docker compose up -d redis` lo levanta); si no la defines, esos tests se omiten y el resto corre igual, porque la app en los tests siempre usa el almacén en memoria.
@@ -247,7 +254,8 @@ Los tests cubren:
 - **Cambio de contraseña**: sin token 401, la vieja deja de servir y la nueva entra, contraseña actual incorrecta (400 `PASSWORD_ACTUAL_INCORRECTA`), nueva igual o corta, cierre de las demás sesiones conservando la actual (y todas si no hay cookie o ya se usó), cookie de otro usuario, renovación simultánea, auditoría y límite de 5 intentos.
 - **Concurrencia**: con un libro de stock 1, dos préstamos simultáneos de usuarios distintos no pueden ocurrir a la vez: uno responde 201, el otro 409 y el stock queda en 0.
 - **Roles (RBAC)**: cada endpoint rechaza con 403 `PERMISO_DENEGADO` a los roles que no le corresponden; un lector no puede devolver préstamos ni listar usuarios; un admin no puede quitarse el rol ni borrarse a sí mismo; el `rol` enviado en `POST /auth/registrar` se ignora.
-- **Configuración**: `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS` y `PRESTAMOS_MAX_ACTIVOS` impiden arrancar con valores inválidos o fuera de rango.
+- **Portadas**: conversión a dos tamaños, formatos y tamaños rechazados, permisos, subidas simultáneas y archivos que no quedan sueltos si algo falla.
+- **Configuración**: `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS`, `PRESTAMOS_MAX_ACTIVOS` y `ARCHIVOS_URL` impiden arrancar con valores inválidos o fuera de rango.
 - **Health checks**: `/health` responde siempre y `/health/ready` responde 503 cuando la base no está disponible.
 - **Seguridad**: headers de helmet, ausencia de `X-Powered-By`, CORS según `CORS_ORIGINS` (y headers expuestos al navegador) y `X-Request-Id` (se reutiliza el del cliente solo si es válido).
 - **Peticiones sin body**: responden 400 en vez de 500.
@@ -362,17 +370,17 @@ El token se firma y se verifica solo con el algoritmo `HS256` (se rechaza cualqu
 
 Cada usuario tiene un rol: `lector` (por defecto), `bibliotecario` o `admin`. El rol se guarda en la columna `usuarios.rol`, viaja dentro del JWT y lo verifica el middleware [authorize.ts](src/middlewares/authorize.ts) en cada ruta. Si el rol no alcanza, la respuesta es `403` con `code: "PERMISO_DENEGADO"`.
 
-| Módulo    | Públicas (sin token)                                                                  | lector                                                             | bibliotecario                                        | admin                            |
-| --------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- | -------------------------------- |
-| Auth      | `POST /auth/registrar`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` | —                                                                  | —                                                    | —                                |
-| Autores   | `GET /autores`, `GET /autores/:id`                                                    | no puede escribir                                                  | `POST`, `PUT`                                        | `POST`, `PUT`, `DELETE`          |
-| Géneros   | `GET /generos`                                                                        | no puede escribir                                                  | `POST`, `PUT`                                        | `POST`, `PUT`, `DELETE`          |
-| Libros    | `GET /libros`, `GET /libros/:id`                                                      | no puede escribir                                                  | `POST`, `PUT`, `PATCH /libros/:id/stock`             | lo anterior + `DELETE`           |
-| Usuarios  | —                                                                                     | solo su propio usuario (`GET /usuarios/:id`, `PUT`, `DELETE`)      | `GET /usuarios` + su propio usuario                  | todo + `PATCH /usuarios/:id/rol` |
-| Préstamos | —                                                                                     | `GET` (solo los suyos) y `POST` (a su nombre); no puede devolver   | `GET` todos, `POST`, `PATCH /prestamos/:id/devolver` | igual que bibliotecario          |
-| Favoritos | —                                                                                     | `/favoritos` (solo los suyos)                                      | igual                                                | igual                            |
-| Reseñas   | `GET /libros/:id/resenas` (público)                                                   | `GET/PUT /libros/:id/resena` si lo tuvo prestado; `DELETE` la suya | igual                                                | igual + `DELETE` de cualquiera   |
-| Auditoría | —                                                                                     | —                                                                  | —                                                    | `GET /auditoria`                 |
+| Módulo    | Públicas (sin token)                                                                  | lector                                                             | bibliotecario                                                                | admin                            |
+| --------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------- | -------------------------------- |
+| Auth      | `POST /auth/registrar`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` | —                                                                  | —                                                                            | —                                |
+| Autores   | `GET /autores`, `GET /autores/:id`                                                    | no puede escribir                                                  | `POST`, `PUT`                                                                | `POST`, `PUT`, `DELETE`          |
+| Géneros   | `GET /generos`                                                                        | no puede escribir                                                  | `POST`, `PUT`                                                                | `POST`, `PUT`, `DELETE`          |
+| Libros    | `GET /libros`, `GET /libros/:id`                                                      | no puede escribir                                                  | `POST`, `PUT`, `PATCH /libros/:id/stock`, `PUT`/`DELETE /libros/:id/portada` | lo anterior + `DELETE`           |
+| Usuarios  | —                                                                                     | solo su propio usuario (`GET /usuarios/:id`, `PUT`, `DELETE`)      | `GET /usuarios` + su propio usuario                                          | todo + `PATCH /usuarios/:id/rol` |
+| Préstamos | —                                                                                     | `GET` (solo los suyos) y `POST` (a su nombre); no puede devolver   | `GET` todos, `POST`, `PATCH /prestamos/:id/devolver`                         | igual que bibliotecario          |
+| Favoritos | —                                                                                     | `/favoritos` (solo los suyos)                                      | igual                                                                        | igual                            |
+| Reseñas   | `GET /libros/:id/resenas` (público)                                                   | `GET/PUT /libros/:id/resena` si lo tuvo prestado; `DELETE` la suya | igual                                                                        | igual + `DELETE` de cualquiera   |
+| Auditoría | —                                                                                     | —                                                                  | —                                                                            | `GET /auditoria`                 |
 
 Reglas que no dependen solo del rol (las aplica el service, porque dependen del registro pedido):
 
@@ -470,7 +478,7 @@ Reglas: `nombre` obligatorio (máx. 100 caracteres).
 | PUT    | `/generos/:id` | Renombra un género                              | `{ "nombre": "..." }`    |
 | DELETE | `/generos/:id` | Elimina un género sin libros                    | —                        |
 
-Reglas: `nombre` obligatorio (máx. 50 caracteres) y único sin distinguir mayúsculas, tildes ni espacios repetidos: si ya existe, `409 REGISTRO_DUPLICADO`. Un género con libros no se borra (`409 REGISTRO_RELACIONADO`); `libros_count`, en cada género del listado, permite avisarlo antes. Tras renombrar, `GET /libros/populares` puede mostrar el nombre anterior hasta 5 minutos (caché en Redis).
+Reglas: `nombre` obligatorio (máx. 50 caracteres) y único sin distinguir mayúsculas, tildes ni espacios repetidos: si ya existe, `409 REGISTRO_DUPLICADO`. Un género con libros no se borra (`409 REGISTRO_RELACIONADO`); `libros_count`, en cada género del listado, permite avisarlo antes. Renombrar borra la caché de `GET /libros/populares`; quien ya la tenía guarda la respuesta hasta 1 minuto.
 
 ### Libros — `/libros`
 
@@ -485,16 +493,26 @@ Reglas: `nombre` obligatorio (máx. 50 caracteres) y único sin distinguir mayú
 | PUT    | `/libros/:id`                | Actualiza un libro                                                       | Igual que POST                                                                             |
 | PATCH  | `/libros/:id/stock`          | Cambia solo el stock del libro                                           | `{ "stock": 5 }`                                                                           |
 | DELETE | `/libros/:id`                | Elimina un libro                                                         | —                                                                                          |
+| PUT    | `/libros/:id/portada`        | Pone o cambia la portada                                                 | La imagen (JPEG, PNG o WebP, máx. 5 MB)                                                    |
+| DELETE | `/libros/:id/portada`        | Quita la portada (`204` aunque no tuviera)                               | —                                                                                          |
 
 Reglas: `titulo` obligatorio (máx. 200 caracteres); `isbn` opcional y único (máx. 20); `autorId` debe existir (si no, 404); `stock` entero ≥ 0, por defecto 0 (en el PATCH es obligatorio); `descripcion` opcional, texto plano de máx. 2000 caracteres. La devuelven `GET /libros/:id`, `POST`, `PUT` y `PATCH /libros/:id/stock`, pero no el listado `GET /libros`. Ausente no la toca (en el `PUT` conserva la actual; en el `POST` queda `null`); `null` o `""` la borra.
 
 Géneros (ver [`/generos`](#géneros--generos)): `POST` y `PUT /libros` aceptan `generoIds: [1, 3]` (máx. 10, repetidos se ignoran, un id inexistente da 404): ausente conserva los géneros (en el `POST`, queda sin ninguno), `[]` los quita todos y un arreglo reemplaza el conjunto. Todo libro, en el listado y en el detalle, trae `generos: [{ id, nombre }]` (siempre un arreglo, `[]` si no tiene).
 
+#### Portadas (`/libros/:id/portada`)
+
+Solo bibliotecario y admin. El cuerpo es el archivo tal cual, sin formulario: `curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: image/jpeg" --data-binary @portada.jpg http://localhost:3000/libros/1/portada`.
+
+Acepta de 300 x 450 px a 40 megapíxeles, la gira según sus metadatos, la recorta por el centro a 2:3 y guarda dos WebP. Todo libro, en cualquier listado, trae `portada: { mini, grande }` con las direcciones completas, o `null`. Errores: `400` (`PORTADA_INVALIDA`, `PORTADA_PEQUENA`, `PORTADA_DEMASIADO_GRANDE`), `413 CUERPO_DEMASIADO_GRANDE` y `415 TIPO_NO_SOPORTADO`. Límite: 30 cambios por minuto por usuario.
+
+La base guarda una clave (`portadas/12/3f9c...`), no la dirección: así se puede mudar a S3 cambiando `ARCHIVOS_URL`. Los archivos están en `ARCHIVOS_DIR` y los entrega `GET /archivos/...` con un año de caché, porque cada portada estrena clave. Guardar en disco sirve con **una sola instancia** y un disco que sobreviva a los despliegues.
+
 #### Libros populares (`GET /libros/populares`)
 
 Pública. Responde `{ "data": [...] }`: libros como en el listado, más `prestamos_recientes` (préstamos hechos en los últimos 30 días, devueltos o no), de más a menos prestado y desempatando por `id`. Sin préstamos en esos días, `data` es `[]`.
 
-El Top 20 se guarda en Redis 5 minutos (una sola clave; `limite` solo recorta) y la respuesta lleva `Cache-Control: public, max-age=60`. No hay invalidación: **cualquier dato** de la lista (título, stock, géneros, conteos, orden) puede ir hasta unos 6 minutos atrasado. Sin `REDIS_URL`, o si Redis falla o tarda más de 500 ms, se consulta la base directamente. Como con el rate limiting, si `REDIS_URL` está definida y Redis no responde **al arrancar**, la API no arranca.
+El Top 20 se guarda en Redis 5 minutos (una sola clave; `limite` solo recorta) y la respuesta lleva `Cache-Control: public, max-age=60`. Cambiar una portada o renombrar un género borra la clave; **los demás datos** de la lista (título, stock, conteos, orden) no se invalidan y pueden ir hasta unos 6 minutos atrasados. Sin `REDIS_URL`, o si Redis falla o tarda más de 500 ms, se consulta la base directamente. Como con el rate limiting, si `REDIS_URL` está definida y Redis no responde **al arrancar**, la API no arranca.
 
 #### Filtros, búsqueda y orden de `GET /libros`
 
@@ -757,7 +775,9 @@ Valores de `code`:
 | `JSON_INVALIDO`               | 400    | El cuerpo de la petición no es un JSON válido                                             |
 | `VALIDACION_FALLIDA`          | 400    | Datos incorrectos; trae `errores: [{ campo, mensaje }]` (ver abajo)                       |
 | `CURSOR_INVALIDO`             | 400    | El `cursor` de `/prestamos` o `/auditoria` no es válido (no salió de la API)              |
-| `PETICION_INVALIDA`           | 4xx    | Otros errores de la petición detectados por Express (ej. cuerpo demasiado grande)         |
+| `CUERPO_DEMASIADO_GRANDE`     | 413    | El cuerpo pasa de 100 kB (5 MB en las portadas)                                           |
+| `TIPO_NO_SOPORTADO`           | 415    | La portada no es JPEG, PNG ni WebP                                                        |
+| `PETICION_INVALIDA`           | 4xx    | Otros errores de la petición detectados por Express                                       |
 | `PERMISO_DENEGADO`            | 403    | El rol del token no puede usar ese endpoint (ver [roles](#rutas-protegidas-y-roles-rbac)) |
 | `REGISTRO_DUPLICADO`          | 409    | Valor único repetido (ISBN, email)                                                        |
 | `LIMITE_PRESTAMOS`            | 409    | El usuario ya tiene `PRESTAMOS_MAX_ACTIVOS` préstamos activos                             |
@@ -788,7 +808,7 @@ Internamente, los services lanzan `AppError(status, message, code)` ([src/utils/
 | `audit_log`      | Auditoría: quién hizo qué, cuándo y desde dónde; solo escritura (ver [Auditoría](#auditoría--auditoria))                                      |
 | `refresh_tokens` | Sesiones: huella SHA-256 del token, familia, vencimiento y marcas de uso/revocación (ver [Sesiones](#sesiones-access-token-y-refresh-token))  |
 
-El esquema se construye **solo con migraciones** ([db/migrations/](db/migrations/)): `000` es el esquema inicial y cada archivo posterior es un cambio (`001` rol, `002` índice compuesto `(usuario_id, id)` de préstamos, `003` índice único parcial que impide dos préstamos activos del mismo libro por usuario, `004` email único sin distinguir mayúsculas, `005` columna `updated_at` mantenida por trigger en autores/libros/usuarios, `006` `password` obligatoria, `007` tabla `refresh_tokens`, `008` tabla `audit_log`, `009` índice `(libro_id, id)` de préstamos para filtrar por libro, `010` extensión `unaccent` para buscar sin distinguir tildes, `011` fecha de vencimiento de los préstamos, `012` descripción de los libros, `013` géneros y tabla `libro_generos`, `014` favoritos, `015` reseñas, `016` nombre de género único sin distinguir tildes). Las migraciones 004 y 006 fallan con un mensaje claro si tu base ya tiene datos que las incumplen (emails repetidos por mayúsculas o usuarios sin contraseña): arréglalos a mano y vuelve a ejecutar. No hay un `schema.sql` aparte que pueda quedar desactualizado.
+El esquema se construye **solo con migraciones** ([db/migrations/](db/migrations/)): `000` es el esquema inicial y cada archivo posterior es un cambio (`001` rol, `002` índice compuesto `(usuario_id, id)` de préstamos, `003` índice único parcial que impide dos préstamos activos del mismo libro por usuario, `004` email único sin distinguir mayúsculas, `005` columna `updated_at` mantenida por trigger en autores/libros/usuarios, `006` `password` obligatoria, `007` tabla `refresh_tokens`, `008` tabla `audit_log`, `009` índice `(libro_id, id)` de préstamos para filtrar por libro, `010` extensión `unaccent` para buscar sin distinguir tildes, `011` fecha de vencimiento de los préstamos, `012` descripción de los libros, `013` géneros y tabla `libro_generos`, `014` favoritos, `015` reseñas, `016` nombre de género único sin distinguir tildes, `017` portada de los libros). Las migraciones 004 y 006 fallan con un mensaje claro si tu base ya tiene datos que las incumplen (emails repetidos por mayúsculas o usuarios sin contraseña): arréglalos a mano y vuelve a ejecutar. No hay un `schema.sql` aparte que pueda quedar desactualizado.
 
 Cómo funciona el ejecutor ([src/migraciones/](src/migraciones/)):
 
@@ -802,7 +822,7 @@ Cómo funciona el ejecutor ([src/migraciones/](src/migraciones/)):
 ```
 db/
   init-test.ts        # crea la base de prueba (DB_NAME de .env.test) y recrea sus tablas
-  migrations/         # el esquema, versionado: 000 inicial, 001 rol, 002 índice, 003 préstamo único, 004 email, 005 updated_at, 006 password, 007 refresh_tokens, 008 audit_log, 009 índice por libro, 010 unaccent, 011 vencimiento, 012 descripción, 013 géneros, 014 favoritos, 015 reseñas, 016 géneros editables
+  migrations/         # el esquema, versionado: 000 inicial, 001 rol, 002 índice, 003 préstamo único, 004 email, 005 updated_at, 006 password, 007 refresh_tokens, 008 audit_log, 009 índice por libro, 010 unaccent, 011 vencimiento, 012 descripción, 013 géneros, 014 favoritos, 015 reseñas, 016 géneros editables, 017 portada
   scripts/            # seed-rendimiento.sql: datos de prueba para medir consultas
 docs/
   openapi.yaml             # contrato de la API (OpenAPI 3.0.3) y flujo de autenticación del frontend
@@ -833,7 +853,7 @@ src/
   archivos/           # dónde se guardan los archivos subidos: carpeta en disco (S3 más adelante)
     almacen.ts, almacenDisco.ts
   portadas/           # imagen subida -> dos WebP 2:3 (sharp) y sus nombres de archivo
-    procesar.ts, archivos.ts
+    procesar.ts, archivos.ts, publica.ts (clave -> direcciones)
   migraciones/        # ejecutor de migraciones: ejecutor.ts (lógica) y cli.ts (npm run db:migrar)
   schemas/            # esquemas de Zod: validan la entrada y de ellos salen los tipos (z.infer)
     comunes.ts        # parsear(), validarId, paginación y texto obligatorio
@@ -841,7 +861,7 @@ src/
   repositories/       # consultas SQL tipadas
     auditoria_repositories.ts, autores_repositories.ts (Drizzle), libros_repositories.ts (Drizzle y SQL), prestamos_repositories.ts, refresh_tokens_repositories.ts, usuarios_repositories.ts
   middlewares/        # token JWT, roles, rate limiting y manejo de errores
-    auth.ts, authorize.ts, rateLimit.ts, errorHandler.ts
+    auth.ts, authorize.ts, rateLimit.ts, leerImagen.ts, errorHandler.ts
   types/
     dominio.ts        # tipos de las entidades (Autor, Libro, Usuario, Prestamo) y de los roles
     express.d.ts      # añade req.user (id y rol) al Request de Express
@@ -858,7 +878,7 @@ src/
 tests/                # tests con node:test y Supertest contra la base de prueba
   helpers.ts, almacen-limites.test.ts, auth.test.ts, autores.test.ts, config.test.ts, health.test.ts, libros.test.ts,
   prestamos.test.ts, seguridad.test.ts, sesiones.test.ts, usuarios.test.ts, auditoria.test.ts, esquema.test.ts, migraciones.test.ts,
-  openapi.test.ts, portadas-archivos.test.ts
+  openapi.test.ts, portadas-archivos.test.ts, portadas.test.ts
 .github/workflows/ci.yml  # integración continua (GitHub Actions) con PostgreSQL y Redis
 tsconfig.json         # TypeScript estricto para revisar tipos (npm run typecheck)
 tsconfig.build.json   # build: compila solo src/ a dist/ (npm run build)
@@ -938,7 +958,7 @@ Qué se aplicó en cada fase del proyecto y dónde verlo en este README.
 - **Errores por campo** (`errores[]` en los 400), `GET /auth/me`, autores paginados con búsqueda, filtros y orden en libros, búsqueda de usuarios sin tildes
 - **Vencimiento de préstamos** (`fecha_vencimiento`, `vencido`), límite de préstamos activos por persona y `GET /config` público con la política
 - **OpenAPI** en `docs/openapi.yaml` con un test que comprueba que cada ruta documentada existe
-- **Base E2E:** `npm run db:e2e` recrea `biblioteca_e2e` con datos fijos para las pruebas de punta a punta del frontend (cuentas, autores, libros, favoritos, préstamos devueltos y reseñas) y vacía la caché de populares; se niega a correr si la base no termina en `_e2e`
+- **Base E2E:** `npm run db:e2e` recrea `biblioteca_e2e` con datos fijos para las pruebas de punta a punta del frontend (cuentas, autores, libros, favoritos, préstamos devueltos y reseñas) y vacía la caché de populares y la carpeta de portadas `archivos-e2e`; se niega a correr si la base no termina en `_e2e`
 
 ## Próximos pasos
 

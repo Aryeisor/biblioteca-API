@@ -38,6 +38,7 @@ export const libros = pgTable('libros', {
     autor_id: integer('autor_id').notNull(),
     stock: integer('stock').notNull().default(0),
     descripcion: text('descripcion'),
+    portada: text('portada'), // clave del archivo, no la URL (migración 017)
 });
 
 // Géneros (los iniciales los siembra la migración 013; la 016 hace el nombre único sin distinguir tildes).

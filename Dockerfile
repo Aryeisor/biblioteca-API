@@ -23,6 +23,10 @@ COPY --from=build /app/dist ./dist
 # Solo las migraciones: las usa el servicio "migrar" (node dist/migraciones/cli.js)
 COPY db/migrations ./db/migrations
 
+# El volumen de portadas hereda el dueño de esta carpeta: si no existiera, Docker la crearía como root y la API
+# (usuario node) no podría escribir.
+RUN mkdir archivos && chown node:node archivos
+
 USER node
 
 EXPOSE 3000

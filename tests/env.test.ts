@@ -27,3 +27,17 @@ describe('Configuración: enteros opcionales', () => {
         });
     }
 });
+
+describe('Configuración: ARCHIVOS_URL', () => {
+    it('algo que no es una URL http(s) impide arrancar', () => {
+        for (const valor of ['portadas', 'ftp://ejemplo.com', '/archivos']) {
+            const { status, stdout } = arrancar('ARCHIVOS_URL', valor);
+            assert.equal(status, 1);
+            assert.ok(stdout.includes('ARCHIVOS_URL invalida'));
+        }
+    });
+
+    it('vacía usa el valor por defecto (docker compose la pasa vacía si no está en .env)', () => {
+        assert.equal(arrancar('ARCHIVOS_URL', '').status, 0);
+    });
+});

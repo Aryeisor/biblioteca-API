@@ -1,3 +1,4 @@
+import { access, constants, mkdir } from 'node:fs/promises';
 import app from './app.js';
 import pool from './config/db.js';
 import { config } from './config/env.js';
@@ -8,6 +9,8 @@ import { usarAlmacenLimites } from './middlewares/rateLimit.js';
 import { crearAlmacenRedis } from './limites/almacenRedis.js';
 import { usarCache } from './cache/cache.js';
 import { crearCacheRedis } from './cache/cacheRedis.js';
+import { usarAlmacenArchivos } from './archivos/almacen.js';
+import { crearAlmacenDisco } from './archivos/almacenDisco.js';
 
 const PORT = config.port;
 // Si las peticiones en curso no terminan en este tiempo, se fuerza la salida
@@ -37,6 +40,18 @@ try {
     }
 } catch (error) {
     logger.fatal({ err: error }, 'no se pudo conectar a Redis');
+    process.exit(1);
+}
+
+// Mejor no arrancar que descubrir en la primera subida que la carpeta es de otro usuario (pasa con los volúmenes).
+try {
+    await mkdir(config.archivosDir, { recursive: true });
+    await access(config.archivosDir, constants.W_OK);
+    usarAlmacenArchivos(crearAlmacenDisco(config.archivosDir));
+    // La dirección se ve al arrancar: sin ARCHIVOS_URL apunta a localhost y fuera de tu equipo no se vería ninguna
+    logger.info({ carpeta: config.archivosDir, url: config.archivosUrl }, 'portadas en disco');
+} catch (error) {
+    logger.fatal({ err: error }, 'no se puede escribir en ARCHIVOS_DIR');
     process.exit(1);
 }
 
