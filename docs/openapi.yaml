@@ -35,8 +35,8 @@ info:
     campos inválidos, para pintar cada mensaje junto a su input. Un `429` trae el header `Retry-After` (segundos).
     Un `500` trae `requestId`: es el mismo `X-Request-Id` que va en la respuesta y sirve para buscarlo en los logs.
     Cualquier operación que reciba un cuerpo JSON puede responder además `400 JSON_INVALIDO` (el cuerpo no es un
-    JSON válido) o un `4xx PETICION_INVALIDA` (otros errores de la petición, p. ej. `413` si el cuerpo pasa de
-    100 kB). No se repiten en cada operación.
+    JSON válido), `413 CUERPO_DEMASIADO_GRANDE` (más de 100 kB; 5 MB en las portadas) o un `4xx PETICION_INVALIDA`
+    (otros errores de la petición). No se repiten en cada operación.
 
     ## Roles
 
@@ -755,6 +755,91 @@ paths:
           $ref: '#/components/responses/Prohibido'
         '404':
           $ref: '#/components/responses/NoEncontrado'
+
+  /libros/{id}/portada:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Libros]
+      operationId: guardarPortadaLibro
+      summary: Pone o cambia la portada de un libro
+      description: |
+        Requiere bibliotecario o admin. El cuerpo es el archivo tal cual (no un formulario): JPEG, PNG o WebP de
+        hasta 5 MB, de 300 x 450 px como mínimo y 40 megapíxeles como máximo. Se recorta por el centro a 2:3.
+        Cada portada estrena direcciones; las anteriores dejan de existir. Límite de 30 por minuto por usuario,
+        junto con el DELETE.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: El libro con su portada nueva
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LibroDetalle'
+        '400':
+          description: |
+            No es una imagen válida o falta (`PORTADA_INVALIDA`), mide menos de 300 x 450 (`PORTADA_PEQUENA`) o
+            pasa de 40 megapíxeles (`PORTADA_DEMASIADO_GRANDE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '413':
+          description: Pesa más de 5 MB (`CUERPO_DEMASIADO_GRANDE`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: El `Content-Type` no es JPEG, PNG ni WebP (`TIPO_NO_SOPORTADO`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
+    delete:
+      tags: [Libros]
+      operationId: quitarPortadaLibro
+      summary: Quita la portada de un libro
+      description: Requiere bibliotecario o admin. Responde 204 también si el libro no tenía portada.
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: El libro quedó sin portada
+        '400':
+          $ref: '#/components/responses/Validacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '429':
+          $ref: '#/components/responses/DemasiadasPeticiones'
 
   /libros/{id}/resenas:
     parameters:
@@ -1616,7 +1701,7 @@ components:
           maxLength: 50
     Libro:
       type: object
-      required: [id, titulo, isbn, stock, autor_id, autor, generos]
+      required: [id, titulo, isbn, stock, autor_id, autor, generos, portada]
       properties:
         id:
           type: integer
@@ -1638,6 +1723,21 @@ components:
           description: Géneros del libro, ordenados por nombre. Siempre un arreglo (`[]` si no tiene).
           items:
             $ref: '#/components/schemas/Genero'
+        portada:
+          type: object
+          nullable: true
+          description: |
+            Direcciones completas de la imagen, en WebP y proporción 2:3. null si el libro no tiene portada.
+            Una respuesta guardada en caché puede traer una dirección ya borrada: si la imagen falla al cargar,
+            hay que mostrar lo mismo que con null.
+          required: [mini, grande]
+          properties:
+            mini:
+              type: string
+              description: 300 x 450 px, para tarjetas
+            grande:
+              type: string
+              description: Hasta 600 x 900 px, para el detalle (menos si la imagen original era más pequeña)
     # Solo lo devuelve GET /libros/populares
     LibroPopular:
       allOf:
