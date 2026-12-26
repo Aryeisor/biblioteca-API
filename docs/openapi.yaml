@@ -1699,6 +1699,21 @@ components:
           type: string
           minLength: 1
           maxLength: 50
+    Portada:
+      type: object
+      nullable: true
+      description: |
+        Direcciones completas de la imagen, en WebP y proporción 2:3. null si el libro no tiene portada.
+        Una respuesta guardada en caché puede traer una dirección ya borrada: si la imagen falla al cargar,
+        hay que mostrar lo mismo que con null.
+      required: [mini, grande]
+      properties:
+        mini:
+          type: string
+          description: 300 x 450 px, para tarjetas
+        grande:
+          type: string
+          description: Hasta 600 x 900 px, para el detalle (menos si la imagen original era más pequeña)
     Libro:
       type: object
       required: [id, titulo, isbn, stock, autor_id, autor, generos, portada]
@@ -1724,20 +1739,7 @@ components:
           items:
             $ref: '#/components/schemas/Genero'
         portada:
-          type: object
-          nullable: true
-          description: |
-            Direcciones completas de la imagen, en WebP y proporción 2:3. null si el libro no tiene portada.
-            Una respuesta guardada en caché puede traer una dirección ya borrada: si la imagen falla al cargar,
-            hay que mostrar lo mismo que con null.
-          required: [mini, grande]
-          properties:
-            mini:
-              type: string
-              description: 300 x 450 px, para tarjetas
-            grande:
-              type: string
-              description: Hasta 600 x 900 px, para el detalle (menos si la imagen original era más pequeña)
+          $ref: '#/components/schemas/Portada'
     # Solo lo devuelve GET /libros/populares
     LibroPopular:
       allOf:
@@ -1839,6 +1841,7 @@ components:
         - vencido
         - libro_id
         - libro
+        - portada
         - usuario_id
         - usuario
       properties:
@@ -1864,6 +1867,8 @@ components:
         libro:
           type: string
           description: Título del libro
+        portada:
+          $ref: '#/components/schemas/Portada'
         usuario_id:
           type: integer
         usuario:
