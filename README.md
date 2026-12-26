@@ -504,7 +504,7 @@ Géneros (ver [`/generos`](#géneros--generos)): `POST` y `PUT /libros` aceptan 
 
 Solo bibliotecario y admin. El cuerpo es el archivo tal cual, sin formulario: `curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: image/jpeg" --data-binary @portada.jpg http://localhost:3000/libros/1/portada`.
 
-Acepta de 300 x 450 px a 40 megapíxeles, la gira según sus metadatos, la recorta por el centro a 2:3 y guarda dos WebP. Todo libro, en cualquier listado, trae `portada: { mini, grande }` con las direcciones completas, o `null`. Errores: `400` (`PORTADA_INVALIDA`, `PORTADA_PEQUENA`, `PORTADA_DEMASIADO_GRANDE`), `413 CUERPO_DEMASIADO_GRANDE` y `415 TIPO_NO_SOPORTADO`. Límite: 30 cambios por minuto por usuario.
+Acepta de 300 x 450 px a 40 megapíxeles, la gira según sus metadatos, la recorta por el centro a 2:3 y guarda dos WebP. Todo libro, en cualquier listado, y todo préstamo traen `portada: { mini, grande }` con las direcciones completas, o `null`. Errores: `400` (`PORTADA_INVALIDA`, `PORTADA_PEQUENA`, `PORTADA_DEMASIADO_GRANDE`), `413 CUERPO_DEMASIADO_GRANDE` y `415 TIPO_NO_SOPORTADO`. Límite: 30 cambios por minuto por usuario.
 
 La base guarda una clave (`portadas/12/3f9c...`), no la dirección: así se puede mudar a S3 cambiando `ARCHIVOS_URL`. Los archivos están en `ARCHIVOS_DIR` y los entrega `GET /archivos/...` con un año de caché, porque cada portada estrena clave. Guardar en disco sirve con **una sola instancia** y un disco que sobreviva a los despliegues.
 

@@ -1,12 +1,13 @@
 import type { PoolClient } from 'pg';
 import pool from '../config/db.js';
-import type { Id, Prestamo, PrestamoBloqueado } from '../types/dominio.js';
+import { conPortada } from '../portadas/publica.js';
+import type { ConClave, Id, Prestamo, PrestamoBloqueado } from '../types/dominio.js';
 import { primeraFila } from '../utils/filas.js';
 
 const SELECT_BASE = `
   SELECT p.id, p.fecha_prestamo, p.fecha_devolucion, p.fecha_vencimiento,
          (p.fecha_devolucion IS NULL AND p.fecha_vencimiento < NOW()) AS vencido,
-         p.libro_id, l.titulo AS libro,
+         p.libro_id, l.titulo AS libro, l.portada,
          p.usuario_id, u.nombre AS usuario
   FROM prestamos p
   JOIN libros l ON l.id = p.libro_id
@@ -53,20 +54,20 @@ export const listar = async ({
     }
     const where = condiciones.length ? `WHERE ${condiciones.join(' AND ')}` : '';
     params.push(limite + 1);
-    const { rows } = await pool.query<Prestamo>(
+    const { rows } = await pool.query<ConClave<Prestamo>>(
         `${SELECT_BASE} ${where} ORDER BY p.id DESC LIMIT $${params.length}`,
         params,
     );
-    return rows;
+    return rows.map(conPortada);
 };
 
 export const buscarPorId = async (id: number): Promise<Prestamo | undefined> => {
-    const { rows } = await pool.query<Prestamo>(
+    const { rows } = await pool.query<ConClave<Prestamo>>(
         `${SELECT_BASE}
         WHERE p.id = $1`,
         [id],
     );
-    return rows[0];
+    return rows[0] && conPortada(rows[0]);
 };
 
 // dias: plazo para devolver (PRESTAMO_DIAS). NOW() vale lo mismo en toda la transacción, así que

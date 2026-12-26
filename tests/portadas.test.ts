@@ -113,6 +113,33 @@ describe('Portadas de los libros', () => {
         }
     });
 
+    it('los préstamos traen la portada del libro, o null si no tiene', async () => {
+        const conStock = await crearLibro(token, { titulo: 'Prestado', autorId, stock: 1 });
+        const { portada } = (await subir(roja, { id: conStock.id })).body;
+        const auth = ['Authorization', `Bearer ${token}`] as const;
+
+        const prestado = await api
+            .post('/prestamos')
+            .set(...auth)
+            .send({ libroId: conStock.id })
+            .expect(201);
+        assert.deepEqual(prestado.body.portada, portada);
+        const { id } = prestado.body;
+        const lista = await api.get(`/prestamos?libroId=${conStock.id}`).set(...auth);
+        assert.deepEqual(lista.body.data[0].portada, portada);
+        const uno = await api.get(`/prestamos/${id}`).set(...auth);
+        assert.deepEqual(uno.body.portada, portada);
+
+        await quitar(conStock.id);
+        const devuelto = await api
+            .patch(`/prestamos/${id}/devolver`)
+            .set(...auth)
+            .expect(200);
+        assert.equal(devuelto.body.portada, null);
+        const vacia = await api.get(`/prestamos?libroId=${conStock.id}`).set(...auth);
+        assert.equal(vacia.body.data[0].portada, null);
+    });
+
     it('cambiarla estrena dirección y borra los archivos anteriores', async () => {
         const primera = (await subir(roja)).body.portada;
         const segunda = (await subir(azul)).body.portada;
