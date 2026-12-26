@@ -39,6 +39,7 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
 | Base de datos | `pg` (pool y transacciones), SQL a mano en `src/repositories/` (autores y libros: Drizzle) |
 | Autenticación | `jsonwebtoken` (HS256) · `bcryptjs` · RBAC propio (`authorize`)                            |
 | Seguridad     | `helmet` · `cors` con lista de orígenes · rate limiting propio (Redis o memoria)           |
+| Imágenes      | `sharp`: portadas a WebP en dos tamaños (todavía sin rutas)                                |
 | Configuración | `dotenv` + validación propia de variables en `src/config/env.ts`                           |
 | Logs          | `pino` + `pino-http` (`pino-pretty` en desarrollo)                                         |
 | Pruebas       | `node:test` + `node:assert/strict` + `supertest`                                           |
@@ -829,6 +830,10 @@ src/
     cache.ts, cacheRedis.ts
   limites/            # almacenes de contadores del rate limiting: memoria y Redis
     almacen.ts, almacenMemoria.ts, almacenRedis.ts
+  archivos/           # dónde se guardan los archivos subidos: carpeta en disco (S3 más adelante)
+    almacen.ts, almacenDisco.ts
+  portadas/           # imagen subida -> dos WebP 2:3 (sharp) y sus nombres de archivo
+    procesar.ts, archivos.ts
   migraciones/        # ejecutor de migraciones: ejecutor.ts (lógica) y cli.ts (npm run db:migrar)
   schemas/            # esquemas de Zod: validan la entrada y de ellos salen los tipos (z.infer)
     comunes.ts        # parsear(), validarId, paginación y texto obligatorio
@@ -845,6 +850,7 @@ src/
     paginacion.ts     # paginación por offset compartida por libros, autores y usuarios
     busqueda.ts       # patronContiene: escapa % y _ para los filtros ILIKE
     filas.ts          # primeraFila: una fila garantizada de un INSERT ... RETURNING
+    concurrencia.ts   # limitarConcurrencia: máximo de tareas pesadas a la vez
     transaccion.ts    # enTransaccion: BEGIN/COMMIT/ROLLBACK y liberar la conexión
     cookies.ts        # leerCookie: lee una cookie del header (sin cookie-parser)
     contexto.ts       # contextoDe: IP y X-Request-Id de la petición, para la auditoría
@@ -852,7 +858,7 @@ src/
 tests/                # tests con node:test y Supertest contra la base de prueba
   helpers.ts, almacen-limites.test.ts, auth.test.ts, autores.test.ts, config.test.ts, health.test.ts, libros.test.ts,
   prestamos.test.ts, seguridad.test.ts, sesiones.test.ts, usuarios.test.ts, auditoria.test.ts, esquema.test.ts, migraciones.test.ts,
-  openapi.test.ts
+  openapi.test.ts, portadas-archivos.test.ts
 .github/workflows/ci.yml  # integración continua (GitHub Actions) con PostgreSQL y Redis
 tsconfig.json         # TypeScript estricto para revisar tipos (npm run typecheck)
 tsconfig.build.json   # build: compila solo src/ a dist/ (npm run build)
