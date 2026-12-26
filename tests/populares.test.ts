@@ -26,6 +26,10 @@ const cacheMemoria = () => {
             ttls.push(ttl);
             return Promise.resolve();
         },
+        borrar: (clave) => {
+            datos.delete(clave);
+            return Promise.resolve();
+        },
     };
     return { cache, datos, ttls };
 };
@@ -124,7 +128,7 @@ describe('GET /libros/populares', () => {
             [a.id, 1],
             [b.id, 1],
         ]);
-        assert.deepEqual([...datos.keys()], ['populares:v1']);
+        assert.deepEqual([...datos.keys()], ['populares:v2']);
         assert.deepEqual(ttls, [300]);
 
         usarCache(cacheNula);
@@ -138,7 +142,7 @@ describe('GET /libros/populares', () => {
         await prestar(a, 0);
         for (const basura of ['no es json', '{"data":1}']) {
             const { cache, datos } = cacheMemoria();
-            datos.set('populares:v1', basura);
+            datos.set('populares:v2', basura);
             usarCache(cache);
             assert.deepEqual(resumen(await populares()), [[a.id, 1]]);
         }
@@ -147,14 +151,14 @@ describe('GET /libros/populares', () => {
     it('falla abierta: caché que lanza error', async () => {
         await prestar(a, 0);
         const fallo = () => Promise.reject(new Error('Redis caído'));
-        usarCache({ obtener: fallo, guardar: fallo });
+        usarCache({ obtener: fallo, guardar: fallo, borrar: fallo });
         assert.deepEqual(resumen(await populares()), [[a.id, 1]]);
     });
 
     it('falla abierta: caché colgada', { timeout: 5000 }, async () => {
         await prestar(a, 0);
         const colgada = () => new Promise<never>(() => {});
-        usarCache({ obtener: colgada, guardar: colgada });
+        usarCache({ obtener: colgada, guardar: colgada, borrar: colgada });
         assert.deepEqual(resumen(await populares()), [[a.id, 1]]);
     });
 });
