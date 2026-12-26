@@ -7,3 +7,7 @@ dist
 .md
 redoc-static.html
 
+# Portadas subidas. Con barra inicial: sin ella también ignoraría src/archivos/
+/archivos/
+/archivos-test/
+/archivos-e2e/

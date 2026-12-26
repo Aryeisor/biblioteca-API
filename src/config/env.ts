@@ -129,6 +129,18 @@ const validarDuracion = (valor: string, nombre: string): Duracion => {
     return valor;
 };
 
+// ARCHIVOS_URL: dirección pública de los archivos, sin barra final (se le pega "/portadas/...").
+const validarUrlPublica = (valor: string, nombre: string): string => {
+    try {
+        const { protocol } = new URL(valor);
+        if (protocol === 'http:' || protocol === 'https:') return valor.replace(/\/+$/, '');
+    } catch {
+        // cae al mensaje de abajo
+    }
+    log.fatal(`${nombre} invalida: "${valor}" (debe ser una URL http:// o https://)`);
+    return process.exit(1);
+};
+
 // 3. Exportar la configuración ya limpia y con los tipos correctos
 export const config = {
     jwtSecret,
@@ -149,6 +161,12 @@ export const config = {
     corsOrigins: parsearOrigins(process.env.CORS_ORIGINS),
     logLevel: validarLogLevel(process.env.LOG_LEVEL),
     redisUrl: validarRedisUrl(process.env.REDIS_URL),
+    // Portadas (opcionales). || y no ??: vacía equivale a no definirla.
+    archivosDir: process.env.ARCHIVOS_DIR || 'archivos',
+    archivosUrl: validarUrlPublica(
+        process.env.ARCHIVOS_URL || `http://localhost:${port}/archivos`,
+        'ARCHIVOS_URL',
+    ),
     db: {
         host: dbHost,
         port: validarPort(dbPort, 'DB_PORT'),

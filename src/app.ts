@@ -13,6 +13,7 @@ import favoritosRoutes from './routes/favoritos.router.js';
 import resenasRoutes from './routes/resenas.router.js';
 import authRoutes from './routes/auth.router.js';
 import auditoriaRoutes from './routes/auditoria.router.js';
+import archivosRoutes from './routes/archivos.router.js';
 import healthRoutes from './routes/health.router.js';
 import configRoutes from './routes/config.router.js';
 import errorHandler from './middlewares/errorHandler.js';
@@ -72,6 +73,7 @@ app.use('/favoritos', favoritosRoutes);
 app.use('/resenas', resenasRoutes);
 app.use('/auth', authRoutes);
 app.use('/auditoria', auditoriaRoutes);
+app.use('/archivos', archivosRoutes);
 app.use('/health', healthRoutes);
 app.use('/config', configRoutes);
 

@@ -6,6 +6,7 @@
 // - El E2E necesita datos realistas (libros, autores, un bibliotecario); los tests del backend, tablas vacías.
 // - Como se recrea en segundos, un test E2E que se corta a la mitad no deja basura para el siguiente.
 import { randomUUID } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
 import { createClient } from 'redis';
@@ -15,11 +16,18 @@ import { aplicarMigraciones } from '../src/migraciones/ejecutor.js';
 
 process.loadEnvFile('.env.e2e');
 
-const { DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, REDIS_URL } = process.env;
+const { DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, REDIS_URL, ARCHIVOS_DIR } = process.env;
 
 // Protección: este script BORRA la base. Nunca debe poder apuntar a desarrollo o producción.
 if (!DB_NAME?.endsWith('_e2e')) {
     console.error(`DB_NAME debe terminar en "_e2e" (valor actual: "${DB_NAME}")`);
+    process.exit(1);
+}
+// Lo mismo con las portadas: sin esto, borraría las de desarrollo
+if (!ARCHIVOS_DIR?.endsWith('-e2e')) {
+    console.error(
+        `ARCHIVOS_DIR debe terminar en "-e2e" (valor actual: "${ARCHIVOS_DIR}"). Revisa .env.e2e.example`,
+    );
     process.exit(1);
 }
 // CREATE DATABASE no admite parámetros: el nombre se interpola, así que se valida
@@ -277,6 +285,8 @@ try {
     await crearBaseSiFalta();
     await recrearYSembrar();
     await vaciarCachePopulares();
+    // Los libros recién creados no tienen portada: lo que haya aquí es de la base anterior
+    await rm(ARCHIVOS_DIR, { recursive: true, force: true });
 } catch (error) {
     console.error(
         'No se pudo preparar la base E2E:',

@@ -66,6 +66,10 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-0}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       REDIS_URL: redis://redis:6379
+      ARCHIVOS_DIR: /app/archivos
+      ARCHIVOS_URL: ${ARCHIVOS_URL:-}
+    volumes:
+      - archivos:/app/archivos
     healthcheck:
       # liveness, no readiness: si la base cae, reiniciar la API no lo arregla
       test: ['CMD', 'wget', '-q', '--spider', 'http://localhost:${PORT:-3000}/health']
@@ -86,3 +90,5 @@ services:
 
 volumes:
   pgdata:
+  # Portadas. Se respalda junto con pgdata: una sin la otra deja libros sin imagen.
+  archivos:
