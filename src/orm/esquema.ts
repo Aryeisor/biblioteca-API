@@ -40,7 +40,7 @@ export const libros = pgTable('libros', {
     descripcion: text('descripcion'),
 });
 
-// Lista cerrada de géneros (sembrada por la migración 013) y tabla puente libro <-> género.
+// Géneros (los iniciales los siembra la migración 013; la 016 hace el nombre único sin distinguir tildes).
 export const generos = pgTable('generos', {
     id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
     nombre: varchar('nombre', { length: 50 }).notNull(),
