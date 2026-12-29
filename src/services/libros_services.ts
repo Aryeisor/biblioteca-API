@@ -5,7 +5,7 @@ import { AppError } from '../utils/AppError.js';
 import { validarId, parsear } from '../schemas/comunes.js';
 import {
     esquemaLibro,
-    esquemaStockObligatorio,
+    esquemaStock,
     esquemaFiltroLibros,
     esquemaPopulares,
 } from '../schemas/libros.js';
@@ -91,7 +91,7 @@ const verificarGeneros = async (generoIds: number[] | undefined) => {
 
 export const actualizarStock = async (id: unknown, stock: unknown) => {
     const libroId = validarId(id);
-    const stockNum = parsear(esquemaStockObligatorio, stock, 'stock');
+    const stockNum = parsear(esquemaStock, stock, 'stock');
 
     const actualizado = await repo.actualizarStock(libroId, { stock: stockNum });
     if (!actualizado) throw new AppError(404, 'Libro no encontrado');

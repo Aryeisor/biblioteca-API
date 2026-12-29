@@ -147,7 +147,7 @@ export const buscarPorId = async (id: number): Promise<LibroDetalle | undefined>
 
 // El libro y sus géneros se escriben juntos: o quedan los dos o ninguno (transacción).
 // generoIds NO va al values()/set() de libros: esa columna no existe. insert().values([]) falla en Drizzle,
-// por eso se protege el caso vacío.
+// por eso se protege el caso vacío. stock undefined: Drizzle escribe DEFAULT y la columna queda en 0.
 export const crear = async ({
     titulo,
     isbn,
@@ -171,7 +171,8 @@ export const crear = async ({
 
 // El UPDATE va primero a propósito: toma un bloqueo sobre la fila del libro hasta el COMMIT, así dos PUT
 // simultáneos del mismo libro hacen fila y no chocan al reinsertar los géneros. Si no hay fila (404),
-// se sale sin tocar géneros. generoIds undefined = conserva; [] = los quita; arreglo = reemplaza.
+// se sale sin tocar géneros. stock y descripcion undefined: Drizzle no los pone en el SET, así que se
+// conservan. generoIds undefined = conserva; [] = los quita; arreglo = reemplaza.
 export const actualizar = async (
     id: number,
     { titulo, isbn, autorId, stock, descripcion, generoIds }: DatosLibro,
