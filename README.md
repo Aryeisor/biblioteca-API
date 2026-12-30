@@ -117,7 +117,7 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
 
    Al arrancar, `src/config/env.ts` valida la configuración y la app se detiene con un mensaje claro si algo está mal:
 
-   - Todas las variables de arriba son obligatorias, salvo `TRUST_PROXY`, `CORS_ORIGINS`, `LOG_LEVEL`, `REDIS_URL`, `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS`, `PRESTAMOS_MAX_ACTIVOS`, `ARCHIVOS_DIR` y `ARCHIVOS_URL`; si falta alguna, indica cuáles.
+   - Todas las variables de arriba son obligatorias, salvo `TRUST_PROXY`, `CORS_ORIGINS`, `LOG_LEVEL`, `REDIS_URL`, `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS`, `PRESTAMOS_MAX_ACTIVOS`, `ARCHIVOS_DIR`, `ARCHIVOS_URL` y `S3_BUCKET`; si falta alguna, indica cuáles.
    - `PORT` y `DB_PORT` deben ser enteros entre 1 y 65535.
    - `JWT_SECRET` debe tener al menos 32 caracteres.
    - `TRUST_PROXY` es opcional (por defecto `0`) y debe ser un entero ≥ 0. Ver [IP real detrás de un proxy](#ip-real-detrás-de-un-proxy-trust_proxy).
@@ -127,6 +127,8 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
    - `PRESTAMO_DIAS` (por defecto `14`) y `PRESTAMOS_MAX_ACTIVOS` (por defecto `3`) son opcionales. Ver [Préstamos](#préstamos--prestamos).
    - `REDIS_URL` es opcional y, si se define, debe ser una URL `redis://` o `rediss://`. Ver [Rate limiting](#rate-limiting).
    - `ARCHIVOS_DIR` (por defecto `archivos`) y `ARCHIVOS_URL` (por defecto `http://localhost:PORT/archivos`) son opcionales. Ver [Portadas](#portadas-librosidportada).
+   - `S3_BUCKET` es opcional: con ella las portadas van a un almacén compatible con S3, y pasan a ser obligatorias `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `ARCHIVOS_URL`. `AWS_ENDPOINT_URL_S3` solo hace falta si no es Amazon. No aplica con docker compose, que usa su propio volumen.
+   - `PGSSLMODE=require` cifra la conexión con PostgreSQL y comprueba su certificado. Hace falta con bases publicadas que exigen SSL, como Neon; en local sobra. La lee `pg` directamente, también en `npm run db:migrar`.
 
 4. Crear la base de datos en PostgreSQL (desde psql o pgAdmin):
 
@@ -341,6 +343,8 @@ El límite por IP usa `req.ip`. Detrás de un Nginx o balanceador, todas las pet
 - `1`: detrás de un Nginx o balanceador que tú controlas.
 - Nunca `true`: Express le creería a cualquier `X-Forwarded-For`, incluso al que inventa el cliente, y el límite por IP dejaría de servir.
 
+**Con la web y la API en dominios distintos**, `/auth` llega a través de la web, que es un proxy más. Si el número se queda corto, todos los usuarios comparten la IP de la web y agotan juntos el límite. Para comprobarlo, inicia sesión y compara tu IP pública con la `ip` que devuelve `GET /auditoria`. El costo: quien llame directo a la API pasa por un proxy menos y puede falsear su IP. El límite por correo (5 intentos cada 15 minutos) no depende de la IP y sigue protegiendo cada cuenta.
+
 ### Sesiones: access token y refresh token
 
 Un solo token largo es un riesgo: si lo roban, sirve hasta que venza. Por eso hay dos:
@@ -352,7 +356,7 @@ Un solo token largo es un riesgo: si lo roban, sirve hasta que venza. Por eso ha
 | Dónde viaja    | Header `Authorization: Bearer` (el frontend lo guarda **en memoria**, no en `localStorage`) | Cookie `refresh_token`                                       |
 | Para qué sirve | Llamar a la API                                                                             | Solo para pedir un access token nuevo (`POST /auth/refresh`) |
 
-La cookie es `HttpOnly` (el JavaScript de la página no puede leerla, así que un XSS no se la lleva), `SameSite=Strict` y `Path=/auth` (el navegador solo la envía a `/auth/*` y desde el mismo sitio, lo que frena el CSRF), y `Secure` cuando la petición llega por HTTPS (detrás de un proxy hay que configurar bien [`TRUST_PROXY`](#ip-real-detrás-de-un-proxy-trust_proxy)). Para que el navegador la envíe desde el frontend, `fetch` debe usar `credentials: 'include'` y el origen del frontend debe estar en `CORS_ORIGINS`. Se asume que frontend y API son del mismo _sitio_ (por ejemplo `localhost:5173` y `localhost:3000`, o `app.midominio.com` y `api.midominio.com`); con dominios distintos haría falta `SameSite=None` y una defensa CSRF adicional.
+La cookie es `HttpOnly` (el JavaScript de la página no puede leerla, así que un XSS no se la lleva), `SameSite=Strict` y `Path=/auth` (el navegador solo la envía a `/auth/*` y desde el mismo sitio, lo que frena el CSRF), y `Secure` cuando la petición llega por HTTPS (detrás de un proxy hay que configurar bien [`TRUST_PROXY`](#ip-real-detrás-de-un-proxy-trust_proxy)). Para que el navegador la envíe desde el frontend, `fetch` debe usar `credentials: 'include'` y el origen del frontend debe estar en `CORS_ORIGINS`. Se asume que frontend y API son del mismo _sitio_ (por ejemplo `localhost:5173` y `localhost:3000`, o `app.midominio.com` y `api.midominio.com`); con dominios distintos, la web debe reenviar `/auth/*` a la API desde su propia dirección, para que la cookie sea de su sitio. La alternativa, `SameSite=None`, quita la protección contra CSRF y varios navegadores bloquean esas cookies.
 
 **Rotación.** Cada `POST /auth/refresh` marca el refresh token como usado y entrega uno nuevo (la cookie se reemplaza sola). Los tokens se guardan en la tabla `refresh_tokens` **solo como huella SHA-256**: quien lea la base no puede usarlos. Cada login abre una "familia" de tokens.
 
@@ -516,7 +520,12 @@ Solo bibliotecario y admin. El cuerpo es el archivo tal cual, sin formulario: `c
 
 Acepta de 300 x 450 px a 40 megapíxeles, la gira según sus metadatos, la recorta por el centro a 2:3 y guarda dos WebP. Todo libro, en cualquier listado, y todo préstamo traen `portada: { mini, grande }` con las direcciones completas, o `null`. Errores: `400` (`PORTADA_INVALIDA`, `PORTADA_PEQUENA`, `PORTADA_DEMASIADO_GRANDE`), `413 CUERPO_DEMASIADO_GRANDE` y `415 TIPO_NO_SOPORTADO`. Límite: 30 cambios por minuto por usuario.
 
-La base guarda una clave (`portadas/12/3f9c...`), no la dirección: así se puede mudar a S3 cambiando `ARCHIVOS_URL`. Los archivos están en `ARCHIVOS_DIR` y los entrega `GET /archivos/...` con un año de caché, porque cada portada estrena clave. Guardar en disco sirve con **una sola instancia** y un disco que sobreviva a los despliegues.
+La base guarda una clave (`portadas/12/3f9c...`), no la dirección: así se puede cambiar de almacén sin tocar la base. Cada portada estrena clave, y por eso se entrega con un año de caché. Hay dos almacenes:
+
+- **Disco** (por defecto): los archivos están en `ARCHIVOS_DIR` y los entrega `GET /archivos/...`. Sirve con **una sola instancia** y un disco que sobreviva a los despliegues.
+- **S3** (con `S3_BUCKET`): cualquier servicio compatible, con lectura pública. El navegador pide las imágenes directo al almacén, en `ARCHIVOS_URL`, que incluye el bucket si el servicio lo lleva en la ruta. Al arrancar se comprueba que la credencial pueda escribir en el bucket; si no, la API no arranca.
+
+Cambiar de uno a otro no copia los archivos ya guardados.
 
 #### Libros populares (`GET /libros/populares`)
 
@@ -883,8 +892,8 @@ src/
     cache.ts, cacheRedis.ts
   limites/            # almacenes de contadores del rate limiting: memoria y Redis
     almacen.ts, almacenMemoria.ts, almacenRedis.ts
-  archivos/           # dónde se guardan los archivos subidos: carpeta en disco (S3 más adelante)
-    almacen.ts, almacenDisco.ts
+  archivos/           # dónde se guardan los archivos subidos: carpeta en disco o almacén S3
+    almacen.ts, almacenDisco.ts, almacenS3.ts
   portadas/           # imagen subida -> dos WebP 2:3 (sharp) y sus nombres de archivo
     procesar.ts, archivos.ts, publica.ts (clave -> direcciones)
   migraciones/        # ejecutor de migraciones: ejecutor.ts (lógica) y cli.ts (npm run db:migrar)
@@ -1017,5 +1026,5 @@ Qué se aplicó en cada fase del proyecto y dónde verlo en este README.
 - [ ] Que `Autor` y `Libro` pasen a ser los tipos inferidos del esquema, para tener una sola definición
 - [ ] Despliegue continuo: hoy el CI valida el código pero no lo publica
 - [x] Frontend con React y Next.js que consuma la API: [biblioteca-web](https://github.com/Aryeisor/biblioteca-web)
-- [ ] Portadas en un almacén compatible con S3, para no depender del disco de una sola instancia
+- [x] Portadas en un almacén compatible con S3, para no depender del disco de una sola instancia
 - [ ] Recuperar la contraseña por correo
