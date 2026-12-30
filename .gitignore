@@ -1,8 +1,9 @@
 node_modules
 dist
 .env
-.env.test
-.env.e2e
+.env.*
+!.env.example
+!.env.*.example
 .claude
 .md
 redoc-static.html

@@ -1,7 +1,7 @@
 import express, { Router } from 'express';
 import { config } from '../config/env.js';
 
-// Entrega los archivos guardados en disco. Con S3 esta ruta desaparece: los entregará CloudFront.
+// Entrega los archivos guardados en disco. Con S3_BUCKET no se usa: el navegador los pide al almacén.
 const router = Router();
 
 // helmet pone "same-origin" en toda la API y el navegador bloquearía la imagen en el frontend (otro puerto ya es

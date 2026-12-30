@@ -28,6 +28,13 @@ const dbUser = requerida('DB_USER');
 const dbPassword = requerida('DB_PASSWORD');
 const dbName = requerida('DB_NAME');
 
+// S3_BUCKET es opcional: vacía, las portadas van al disco. Con ella, el resto pasa a ser obligatorio.
+// Las AWS_* las lee el SDK por su cuenta; aquí solo se comprueba que estén.
+const s3Bucket = process.env.S3_BUCKET || undefined;
+if (s3Bucket) {
+    ['AWS_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'ARCHIVOS_URL'].forEach(requerida);
+}
+
 // 2. Si falta alguna, avisar de TODAS juntas y no arrancar
 if (faltantes.length > 0) {
     log.fatal(`Faltan variables de entorno: ${faltantes.join(', ')}`);
@@ -162,6 +169,7 @@ export const config = {
     logLevel: validarLogLevel(process.env.LOG_LEVEL),
     redisUrl: validarRedisUrl(process.env.REDIS_URL),
     // Portadas (opcionales). || y no ??: vacía equivale a no definirla.
+    s3Bucket,
     archivosDir: process.env.ARCHIVOS_DIR || 'archivos',
     archivosUrl: validarUrlPublica(
         process.env.ARCHIVOS_URL || `http://localhost:${port}/archivos`,

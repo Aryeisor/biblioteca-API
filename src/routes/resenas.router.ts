@@ -4,7 +4,7 @@ import auth, { usuarioActual } from '../middlewares/auth.js';
 import { authorize } from '../middlewares/authorize.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
 
-// Los dos se reusan en las rutas anidadas de libros.router.ts
+// Los dos se reusan en las rutas anidadas de libros.router.ts; sinCache, también en auth.router.ts
 export const sinCache: RequestHandler = (_req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     next();

@@ -48,6 +48,7 @@ describe('Login y cookie del refresh token', () => {
         const res = await iniciarSesion(email);
 
         assert.equal(res.status, 200);
+        assert.equal(res.headers['cache-control'], 'private, no-store');
         assert.ok(res.body.token);
         assert.equal('refreshToken' in res.body, false);
 

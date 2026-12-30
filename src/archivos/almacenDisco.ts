@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { AlmacenArchivos } from './almacen.js';
 
 // Guarda los archivos en una carpeta. Sirve con UNA sola instancia y un disco que sobreviva a los
-// despliegues; si falta cualquiera de las dos cosas, toca S3.
+// despliegues; si falta cualquiera de las dos cosas, toca S3 (almacenS3.ts).
 // `tipo` se ignora: en disco lo deduce express.static por la extensión.
 export const crearAlmacenDisco = (carpeta: string): AlmacenArchivos => {
     const raiz = path.resolve(carpeta);
