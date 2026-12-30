@@ -1,9 +1,13 @@
 import { Router } from 'express';
 import auth, { usuarioActual } from '../middlewares/auth.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
+import { sinCache } from './resenas.router.js';
 import * as ctrl from '../controllers/auth_controller.js';
 
 const router = Router();
+
+// Aquí viajan tokens y datos de la persona: ningún intermediario (CDN, proxy) debe guardar la respuesta
+router.use(sinCache);
 
 // req.ip es "string | undefined" en los tipos; si faltara, todas esas peticiones comparten un contador
 const limitePorIp = rateLimit({
