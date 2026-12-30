@@ -6,6 +6,8 @@ API REST para gestionar una biblioteca: libros con portada y géneros, autores, 
 
 **Frontend:** [biblioteca-web](https://github.com/Aryeisor/biblioteca-web) ("Nexo Literario", Next.js 16 + React 19), que consume esta API y la prueba de punta a punta en su CI.
 
+**Demo:** [nexo-literario.vercel.app](https://nexo-literario.vercel.app). La API está en Render, y la base y las portadas en Neon. Son planes gratuitos: si nadie la visitó en los últimos minutos, la primera carga puede tardar cerca de un minuto.
+
 ### En resumen
 
 - **Sesiones como en producción:** access token JWT de 15 minutos más refresh token **rotativo** en cookie `httpOnly`, con detección de reuso (si un token robado se usa dos veces, se cierra toda la familia de sesiones).
@@ -1024,7 +1026,6 @@ Qué se aplicó en cada fase del proyecto y dónde verlo en este README.
 ## Próximos pasos
 
 - [ ] Que `Autor` y `Libro` pasen a ser los tipos inferidos del esquema, para tener una sola definición
-- [ ] Despliegue continuo: hoy el CI valida el código pero no lo publica
+- [x] Despliegue continuo: cada cambio que entra a `main`, siempre con el CI en verde, se publica solo en Render. Las migraciones se aplican a mano antes del merge
 - [x] Frontend con React y Next.js que consuma la API: [biblioteca-web](https://github.com/Aryeisor/biblioteca-web)
 - [x] Portadas en un almacén compatible con S3, para no depender del disco de una sola instancia
-- [ ] Recuperar la contraseña por correo
