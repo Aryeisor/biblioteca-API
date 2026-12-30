@@ -1,6 +1,6 @@
 # Biblioteca API
 
-API REST para gestionar una biblioteca: autores, libros, usuarios y préstamos. Hecha con Node.js, TypeScript, Express 5 y PostgreSQL.
+API REST para gestionar una biblioteca: libros con portada y géneros, autores, usuarios, préstamos, favoritos y reseñas. Hecha con Node.js, TypeScript, Express 5 y PostgreSQL.
 
 [![CI](https://github.com/Aryeisor/biblioteca-API/actions/workflows/ci.yml/badge.svg)](https://github.com/Aryeisor/biblioteca-API/actions/workflows/ci.yml)
 
@@ -13,8 +13,8 @@ API REST para gestionar una biblioteca: autores, libros, usuarios y préstamos. 
 - **Seguridad en capas:** RBAC en cada ruta y reglas de propiedad (anti-IDOR) en los services, rate limiting por IP y por email en Redis, login de tiempo constante contra la enumeración de usuarios, helmet y CORS con lista cerrada.
 - **Auditoría** de solo escritura (logins, cambios de rol, borrados) escrita en la misma transacción que el cambio.
 - **Base de datos construida solo con migraciones versionadas** (ejecutor propio con huella y bloqueo) y SQL parametrizado; Drizzle solo donde simplifica.
-- **Contrato OpenAPI** (32 operaciones) del que el frontend genera sus tipos, con un test que comprueba que cada ruta documentada existe.
-- **Más de 200 pruebas** con `node:test` y Supertest contra PostgreSQL real, en CI con PostgreSQL y Redis, más una base `biblioteca_e2e` con datos fijos para las pruebas del frontend.
+- **Contrato OpenAPI** (46 operaciones) del que el frontend genera sus tipos, con un test que comprueba que cada ruta documentada existe.
+- **Más de 300 pruebas** con `node:test` y Supertest contra PostgreSQL real, en CI con PostgreSQL y Redis, más una base `biblioteca_e2e` con datos fijos para las pruebas del frontend.
 
 ```mermaid
 flowchart LR
@@ -26,26 +26,27 @@ flowchart LR
     end
     Rp --> PG[(PostgreSQL 17)]
     R --> RD[(Redis 7<br/>contadores y caché)]
+    S --> F[(Portadas<br/>WebP en dos tamaños)]
 ```
 
 ## Tecnologías
 
 Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
 
-| Área          | Qué se usa                                                                                 |
-| ------------- | ------------------------------------------------------------------------------------------ |
-| Lenguaje      | TypeScript estricto: `tsx` en desarrollo y pruebas, `tsc` para compilar a `dist/`          |
-| Validación    | `zod`: los esquemas de `src/schemas/` validan la entrada y de ellos salen los tipos        |
-| Base de datos | `pg` (pool y transacciones), SQL a mano en `src/repositories/` (autores y libros: Drizzle) |
-| Autenticación | `jsonwebtoken` (HS256) · `bcryptjs` · RBAC propio (`authorize`)                            |
-| Seguridad     | `helmet` · `cors` con lista de orígenes · rate limiting propio (Redis o memoria)           |
-| Imágenes      | `sharp`: portadas a WebP en dos tamaños                                                    |
-| Configuración | `dotenv` + validación propia de variables en `src/config/env.ts`                           |
-| Logs          | `pino` + `pino-http` (`pino-pretty` en desarrollo)                                         |
-| Pruebas       | `node:test` + `node:assert/strict` + `supertest`                                           |
-| Calidad       | ESLint 10 (`typescript-eslint`) + Prettier + `tsc --noEmit`                                |
-| CI            | GitHub Actions: lint, formato, tipos, build, imagen Docker y pruebas                       |
-| Contenedores  | Docker + Docker Compose (API + PostgreSQL 17 + Redis 7)                                    |
+| Área          | Qué se usa                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------- |
+| Lenguaje      | TypeScript estricto: `tsx` en desarrollo y pruebas, `tsc` para compilar a `dist/`           |
+| Validación    | `zod`: los esquemas de `src/schemas/` validan la entrada y de ellos salen los tipos         |
+| Base de datos | `pg` (pool y transacciones), SQL a mano en `src/repositories/` (consultas simples: Drizzle) |
+| Autenticación | `jsonwebtoken` (HS256) · `bcryptjs` · RBAC propio (`authorize`)                             |
+| Seguridad     | `helmet` · `cors` con lista de orígenes · rate limiting propio (Redis o memoria)            |
+| Imágenes      | `sharp`: portadas a WebP en dos tamaños                                                     |
+| Configuración | `dotenv` + validación propia de variables en `src/config/env.ts`                            |
+| Logs          | `pino` + `pino-http` (`pino-pretty` en desarrollo)                                          |
+| Pruebas       | `node:test` + `node:assert/strict` + `supertest`                                            |
+| Calidad       | ESLint 10 (`typescript-eslint`) + Prettier + `tsc --noEmit`                                 |
+| CI            | GitHub Actions: lint, formato, tipos, build, imagen Docker y pruebas                        |
+| Contenedores  | Docker + Docker Compose (API + PostgreSQL 17 + Redis 7)                                     |
 
 ## Requisitos
 
@@ -57,7 +58,7 @@ Node.js 22 · TypeScript (strict) · Express 5 · PostgreSQL 17 · ES Modules
 1. Clonar el repositorio:
 
    ```bash
-   git clone https://github.com/tu-usuario/biblioteca-API.git
+   git clone https://github.com/Aryeisor/biblioteca-API.git
    cd biblioteca-API
    ```
 
@@ -163,7 +164,7 @@ Levanta la API, un PostgreSQL 17 y un Redis 7 en contenedores, sin instalar Node
 
 Requisito: [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 
-1. Copiar `.env.example` a `.env` y completar los datos (el mismo archivo de la [instalación](#instalación)). Compose usa `DB_USER`, `DB_PASSWORD` y `DB_NAME` para crear la base del contenedor, y `PORT`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS`, `PRESTAMOS_MAX_ACTIVOS`, `CORS_ORIGINS`, `TRUST_PROXY` y `LOG_LEVEL` para la API (los que son opcionales tienen valor por defecto si no están en el `.env`).
+1. Copiar `.env.example` a `.env` y completar los datos (el mismo archivo de la [instalación](#instalación)). Compose usa `DB_USER`, `DB_PASSWORD` y `DB_NAME` para crear la base del contenedor, y `PORT`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS`, `PRESTAMOS_MAX_ACTIVOS`, `CORS_ORIGINS`, `TRUST_PROXY`, `LOG_LEVEL` y `ARCHIVOS_URL` para la API (los que son opcionales tienen valor por defecto si no están en el `.env`).
 
 2. Construir y levantar los contenedores:
 
@@ -255,6 +256,12 @@ Los tests cubren:
 - **Concurrencia**: con un libro de stock 1, dos préstamos simultáneos de usuarios distintos no pueden ocurrir a la vez: uno responde 201, el otro 409 y el stock queda en 0.
 - **Roles (RBAC)**: cada endpoint rechaza con 403 `PERMISO_DENEGADO` a los roles que no le corresponden; un lector no puede devolver préstamos ni listar usuarios; un admin no puede quitarse el rol ni borrarse a sí mismo; el `rol` enviado en `POST /auth/registrar` se ignora.
 - **Portadas**: conversión a dos tamaños, formatos y tamaños rechazados, permisos, subidas simultáneas y archivos que no quedan sueltos si algo falla.
+- **Géneros**: listado público, nombre único sin distinguir mayúsculas, tildes ni espacios repetidos, permisos por rol, y géneros de un libro (conservar, reemplazar, quitar y filtrar con `?genero=`).
+- **Favoritos**: marcar y quitar son idempotentes, nadie ve ni toca los de otro usuario, orden, paginación y máximo de 1000.
+- **Reseñas**: solo reseña quien tuvo el libro prestado, una por persona y libro, moderación del admin con auditoría, y resumen (total, promedio y distribución) en el detalle del libro.
+- **Libros populares**: orden, ventana de 30 días, caché en Redis y respuesta desde la base si la caché falla o se cuelga.
+- **Sesiones**: rotación del refresh token, detección de reuso, renovaciones simultáneas y cierre de sesión.
+- **Auditoría**: qué se registra, que no se guarden contraseñas ni emails, la misma transacción que el cambio y la tabla de solo escritura.
 - **Configuración**: `REFRESH_TOKEN_DIAS`, `PRESTAMO_DIAS`, `PRESTAMOS_MAX_ACTIVOS` y `ARCHIVOS_URL` impiden arrancar con valores inválidos o fuera de rango.
 - **Health checks**: `/health` responde siempre y `/health/ready` responde 503 cuando la base no está disponible.
 - **Seguridad**: headers de helmet, ausencia de `X-Powered-By`, CORS según `CORS_ORIGINS` (y headers expuestos al navegador) y `X-Request-Id` (se reutiliza el del cliente solo si es válido).
@@ -289,7 +296,10 @@ Las rutas de `/auth` tienen límite de intentos para frenar la fuerza bruta ([sr
 | `POST /auth/login`            | IP                                   | 20 cada 15 min | `DEMASIADAS_PETICIONES`       |
 | `POST /auth/login`            | email (sin espacios y en minúsculas) | 5 cada 15 min  | `DEMASIADOS_INTENTOS`         |
 | `POST /auth/registrar`        | IP                                   | 10 cada hora   | `DEMASIADOS_REGISTROS`        |
+| `POST /auth/refresh`          | IP                                   | 60 cada 15 min | `DEMASIADOS_REFRESCOS`        |
 | `POST /auth/cambiar-password` | usuario del token                    | 5 cada 15 min  | `DEMASIADOS_CAMBIOS_PASSWORD` |
+
+Fuera de `/auth`, las escrituras de favoritos (60 por minuto), reseñas (20 por minuto) y portadas (30 por minuto) tienen su propio límite por usuario, con `code: "DEMASIADAS_PETICIONES"`.
 
 Al superar el límite responde `429` con el header `Retry-After` (segundos que faltan para que se reinicie la ventana).
 
@@ -375,7 +385,7 @@ Cada usuario tiene un rol: `lector` (por defecto), `bibliotecario` o `admin`. El
 | Auth      | `POST /auth/registrar`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` | —                                                                  | —                                                                            | —                                |
 | Autores   | `GET /autores`, `GET /autores/:id`                                                    | no puede escribir                                                  | `POST`, `PUT`                                                                | `POST`, `PUT`, `DELETE`          |
 | Géneros   | `GET /generos`                                                                        | no puede escribir                                                  | `POST`, `PUT`                                                                | `POST`, `PUT`, `DELETE`          |
-| Libros    | `GET /libros`, `GET /libros/:id`                                                      | no puede escribir                                                  | `POST`, `PUT`, `PATCH /libros/:id/stock`, `PUT`/`DELETE /libros/:id/portada` | lo anterior + `DELETE`           |
+| Libros    | `GET /libros`, `GET /libros/populares`, `GET /libros/:id`                             | no puede escribir                                                  | `POST`, `PUT`, `PATCH /libros/:id/stock`, `PUT`/`DELETE /libros/:id/portada` | lo anterior + `DELETE`           |
 | Usuarios  | —                                                                                     | solo su propio usuario (`GET /usuarios/:id`, `PUT`, `DELETE`)      | `GET /usuarios` + su propio usuario                                          | todo + `PATCH /usuarios/:id/rol` |
 | Préstamos | —                                                                                     | `GET` (solo los suyos) y `POST` (a su nombre); no puede devolver   | `GET` todos, `POST`, `PATCH /prestamos/:id/devolver`                         | igual que bibliotecario          |
 | Favoritos | —                                                                                     | `/favoritos` (solo los suyos)                                      | igual                                                                        | igual                            |
@@ -555,14 +565,19 @@ La respuesta es un objeto con los datos de la página y la información para nav
       "isbn": "111",
       "stock": 3,
       "autor_id": 1,
-      "autor": "Gabriel García Márquez"
+      "autor": "Gabriel García Márquez",
+      "generos": [{ "id": 6, "nombre": "Realismo mágico" }],
+      "portada": {
+        "mini": "http://localhost:3000/archivos/portadas/1/3f9c2a10-7b4e-4d1a-9c55-0e8f6b21d7a3-300.webp",
+        "grande": "http://localhost:3000/archivos/portadas/1/3f9c2a10-7b4e-4d1a-9c55-0e8f6b21d7a3-600.webp"
+      }
     }
   ],
   "paginacion": { "pagina": 1, "limite": 20, "total": 13, "totalPaginas": 1 }
 }
 ```
 
-- `total` cuenta los libros que cumplen el filtro `titulo`, no solo los de la página.
+- `total` cuenta los libros que cumplen los filtros, no solo los de la página.
 - Pedir una página que no existe (ej. `pagina=99`) responde 200 con `data: []` y el `total` real.
 
 ### Usuarios — `/usuarios`
@@ -634,6 +649,10 @@ Ejemplo de respuesta de `POST /prestamos` (`201 Created`):
   "vencido": false,
   "libro_id": 3,
   "libro": "Don Quijote de la Mancha",
+  "portada": {
+    "mini": "http://localhost:3000/archivos/portadas/3/3f9c2a10-7b4e-4d1a-9c55-0e8f6b21d7a3-300.webp",
+    "grande": "http://localhost:3000/archivos/portadas/3/3f9c2a10-7b4e-4d1a-9c55-0e8f6b21d7a3-600.webp"
+  },
   "usuario_id": 1,
   "usuario": "Miguel Ángel"
 }
@@ -646,7 +665,7 @@ Ejemplo de respuesta de `POST /prestamos` (`201 Created`):
 - **Plazo.** Cada préstamo nuevo trae `fecha_vencimiento`: la fecha del préstamo más `PRESTAMO_DIAS` días (por defecto 14). `vencido` es `true` solo si el préstamo **sigue activo** y la fecha límite ya pasó; al devolverlo vuelve a `false`. Los préstamos que ya existían al aplicar la migración `011` reciben `fecha_prestamo + 14 días`, así que algunos antiguos aparecerán como vencidos.
 - **Listar vencidos.** `GET /prestamos?vencidos=true` devuelve solo los activos con la fecha límite pasada (un lector ve solo los suyos). Se combina con `usuarioId`, `libroId` y el cursor.
 - **Máximo.** Un usuario no puede tener más de `PRESTAMOS_MAX_ACTIVOS` préstamos activos (por defecto 3): el siguiente responde **409** con `code: "LIMITE_PRESTAMOS"` y no toca el stock. Si lo que pide es un libro que ya tiene prestado, responde `PRESTAMO_DUPLICADO`. Aplica igual si un bibliotecario presta a nombre de otro usuario. Devolver un libro libera un cupo. La comprobación va dentro de la transacción del préstamo y bloquea la fila del usuario, así que varias peticiones simultáneas del mismo usuario no pueden pasarse del tope.
-- **Para el frontend.** El plazo y el máximo no se piden a la API: se muestran con el mensaje del 409 o se configuran igual en el frontend. Si se quiere mostrar "te quedan N cupos", se cuenta con `GET /prestamos?activos=true`.
+- **Para el frontend.** El plazo y el máximo se leen de [`GET /config`](#configuración--config), sin copiarlos a mano. Si se quiere mostrar "te quedan N cupos", se cuenta con `GET /prestamos?activos=true`.
 
 #### Paginación de `GET /prestamos` (cursor)
 
@@ -668,6 +687,7 @@ El historial de préstamos crece todos los días, así que se pagina con **curso
       "vencido": false,
       "libro_id": 3,
       "libro": "Ficciones",
+      "portada": null,
       "usuario_id": 1,
       "usuario": "Ana"
     }
@@ -707,12 +727,13 @@ Cada entrada trae `id`, `creado_en`, `accion`, `actor_id`, `actor_nombre`, `obje
 | `rol_cambiado`            | Un admin cambia el rol de alguien         | `de` y `a`                                |
 | `password_cambiada`       | Un usuario cambia su contraseña           | `sesiones_cerradas` y `sesion_conservada` |
 | `usuario_eliminado`       | Se borra un usuario                       | `autoeliminado`                           |
+| `resena_eliminada`        | Un admin borra la reseña de otra persona  | `resenaId` y `libroId`                    |
 
 **Qué NO se guarda, a propósito:** contraseñas, tokens, ni el email completo. En un login fallido el email se guarda solo como huella (un SHA-256 recortado): sirve para ver que el mismo correo se intentó varias veces, pero no se recupera. Tampoco se guarda el email de un usuario eliminado: la auditoría no debe conservar datos personales de alguien que ya no existe. Las lecturas (GET) no se auditan.
 
 **Cómo se escribe:**
 
-- Los cambios sensibles (`rol_cambiado`, `password_cambiada`, `usuario_eliminado`, `logout`, `logout_todo`, `refresh_reuso_detectado`) se registran **en la misma transacción** que el cambio: o ocurren los dos o ninguno. No puede existir un cambio de rol sin su rastro.
+- Los cambios sensibles (`rol_cambiado`, `password_cambiada`, `usuario_eliminado`, `resena_eliminada`, `logout`, `logout_todo`, `refresh_reuso_detectado`) se registran **en la misma transacción** que el cambio: o ocurren los dos o ninguno. No puede existir un cambio de rol sin su rastro.
 - Los eventos de login y registro se escriben **sin bloquear**: si la tabla de auditoría falla, se deja un error en el log, pero el usuario puede entrar igual. Se prefiere que el login funcione a que una falla de la auditoría deje a todos fuera.
 - La tabla `audit_log` es de **solo escritura**: un trigger rechaza `UPDATE` y `DELETE`. No protege contra quien sea dueño de la tabla (puede desactivar el trigger); en producción la API debería conectarse con un rol que solo tenga `INSERT` y `SELECT`.
 - `actor_id` y `objetivo_id` no tienen clave foránea: el registro sobrevive aunque el usuario se elimine.
@@ -741,7 +762,9 @@ Todos los errores responden con `{ "message": "..." }`, y algunos incluyen adem�
 | 403    | Rol sin permiso para el endpoint, o acción sobre recursos de otro usuario (modificar/eliminar otro usuario o ver un préstamo ajeno)                      |
 | 404    | El registro o la ruta no existe                                                                                                                          |
 | 409    | Valor duplicado (ej. ISBN o email repetido), se intenta borrar un registro relacionado (ej. un autor con libros), libro sin stock o préstamo ya devuelto |
-| 429    | Demasiados intentos en `/auth` (ver [rate limiting](#rate-limiting)); incluye el header `Retry-After`                                                    |
+| 413    | El cuerpo pasa de 100 kB (5 MB en las portadas)                                                                                                          |
+| 415    | La portada no es JPEG, PNG ni WebP                                                                                                                       |
+| 429    | Demasiadas peticiones en `/auth`, favoritos, reseñas o portadas (ver [rate limiting](#rate-limiting)); incluye el header `Retry-After`                   |
 | 500    | Error interno del servidor; incluye `requestId` para buscarlo en los [logs](#logs-log_level-y-x-request-id)                                              |
 | 503    | `/health/ready`: la API se está apagando o la base no responde (ver [health checks](#health-checks--health))                                             |
 
@@ -764,34 +787,41 @@ Todos los errores responden con `{ "message": "..." }`, y algunos incluyen adem�
 
 Valores de `code`:
 
-| `code`                        | Estado | Cuándo                                                                                    |
-| ----------------------------- | ------ | ----------------------------------------------------------------------------------------- |
-| `TOKEN_REQUERIDO`             | 401    | No se envió el token                                                                      |
-| `RUTA_NO_ENCONTRADA`          | 404    | La ruta no existe                                                                         |
-| `APAGANDO`                    | 503    | `/health/ready` durante el apagado                                                        |
-| `BD_NO_DISPONIBLE`            | 503    | `/health/ready` cuando la base no responde                                                |
-| `TOKEN_EXPIRADO`              | 401    | El token venció                                                                           |
-| `TOKEN_INVALIDO`              | 401    | El token es inválido                                                                      |
-| `JSON_INVALIDO`               | 400    | El cuerpo de la petición no es un JSON válido                                             |
-| `VALIDACION_FALLIDA`          | 400    | Datos incorrectos; trae `errores: [{ campo, mensaje }]` (ver abajo)                       |
-| `CURSOR_INVALIDO`             | 400    | El `cursor` de `/prestamos` o `/auditoria` no es válido (no salió de la API)              |
-| `CUERPO_DEMASIADO_GRANDE`     | 413    | El cuerpo pasa de 100 kB (5 MB en las portadas)                                           |
-| `TIPO_NO_SOPORTADO`           | 415    | La portada no es JPEG, PNG ni WebP                                                        |
-| `PETICION_INVALIDA`           | 4xx    | Otros errores de la petición detectados por Express                                       |
-| `PERMISO_DENEGADO`            | 403    | El rol del token no puede usar ese endpoint (ver [roles](#rutas-protegidas-y-roles-rbac)) |
-| `REGISTRO_DUPLICADO`          | 409    | Valor único repetido (ISBN, email)                                                        |
-| `LIMITE_PRESTAMOS`            | 409    | El usuario ya tiene `PRESTAMOS_MAX_ACTIVOS` préstamos activos                             |
-| `PRESTAMO_DUPLICADO`          | 409    | El usuario ya tiene un préstamo activo de ese libro                                       |
-| `REGISTRO_RELACIONADO`        | 409    | El registro está relacionado con otros datos (ej. borrar un autor con libros)             |
-| `DEMASIADAS_PETICIONES`       | 429    | Más de 20 logins desde la misma IP en 15 min                                              |
-| `DEMASIADOS_INTENTOS`         | 429    | Más de 5 logins con el mismo email en 15 min                                              |
-| `DEMASIADOS_REGISTROS`        | 429    | Más de 10 registros desde la misma IP en 1 hora                                           |
-| `DEMASIADOS_REFRESCOS`        | 429    | Más de 60 renovaciones de sesión desde la misma IP en 15 min                              |
-| `DEMASIADOS_CAMBIOS_PASSWORD` | 429    | Más de 5 intentos de cambiar la contraseña en 15 min (por usuario)                        |
-| `PASSWORD_ACTUAL_INCORRECTA`  | 400    | La contraseña actual de `POST /auth/cambiar-password` no coincide                         |
-| `SESION_INVALIDA`             | 401    | El refresh token falta, no existe, venció, fue revocado o se reutilizó                    |
-| `REFRESH_EN_CURSO`            | 409    | Otra petición acaba de renovar esa misma sesión; reintenta con la cookie nueva            |
-| `ERROR_INTERNO`               | 500    | Error no controlado del servidor (la respuesta trae `requestId`)                          |
+| `code`                        | Estado | Cuándo                                                                                                          |
+| ----------------------------- | ------ | --------------------------------------------------------------------------------------------------------------- |
+| `TOKEN_REQUERIDO`             | 401    | No se envió el token                                                                                            |
+| `RUTA_NO_ENCONTRADA`          | 404    | La ruta no existe                                                                                               |
+| `APAGANDO`                    | 503    | `/health/ready` durante el apagado                                                                              |
+| `BD_NO_DISPONIBLE`            | 503    | `/health/ready` cuando la base no responde                                                                      |
+| `TOKEN_EXPIRADO`              | 401    | El token venció                                                                                                 |
+| `TOKEN_INVALIDO`              | 401    | El token es inválido                                                                                            |
+| `JSON_INVALIDO`               | 400    | El cuerpo de la petición no es un JSON válido                                                                   |
+| `VALIDACION_FALLIDA`          | 400    | Datos incorrectos; trae `errores: [{ campo, mensaje }]` (ver abajo)                                             |
+| `CURSOR_INVALIDO`             | 400    | El `cursor` de `/prestamos` o `/auditoria` no es válido (no salió de la API)                                    |
+| `CUERPO_DEMASIADO_GRANDE`     | 413    | El cuerpo pasa de 100 kB (5 MB en las portadas)                                                                 |
+| `TIPO_NO_SOPORTADO`           | 415    | La portada no es JPEG, PNG ni WebP                                                                              |
+| `PETICION_INVALIDA`           | 4xx    | Otros errores de la petición detectados por Express                                                             |
+| `PERMISO_DENEGADO`            | 403    | El rol del token no puede usar ese endpoint (ver [roles](#rutas-protegidas-y-roles-rbac))                       |
+| `REGISTRO_DUPLICADO`          | 409    | Valor único repetido (ISBN, email, nombre de género)                                                            |
+| `LIMITE_PRESTAMOS`            | 409    | El usuario ya tiene `PRESTAMOS_MAX_ACTIVOS` préstamos activos                                                   |
+| `PRESTAMO_DUPLICADO`          | 409    | El usuario ya tiene un préstamo activo de ese libro                                                             |
+| `LIMITE_FAVORITOS`            | 409    | El usuario ya tiene 1000 favoritos                                                                              |
+| `RESENA_REQUIERE_PRESTAMO`    | 403    | Se intenta reseñar un libro que nunca se tuvo prestado                                                          |
+| `RESENA_NO_ENCONTRADA`        | 404    | `GET /libros/:id/resena` cuando aún no se ha reseñado el libro                                                  |
+| `PORTADA_INVALIDA`            | 400    | Falta la imagen, está dañada o no es JPEG, PNG ni WebP                                                          |
+| `PORTADA_PEQUENA`             | 400    | La imagen mide menos de 300 x 450 px                                                                            |
+| `PORTADA_DEMASIADO_GRANDE`    | 400    | La imagen pasa de 40 megapíxeles                                                                                |
+| `ARCHIVO_NO_ENCONTRADO`       | 404    | El archivo pedido en `/archivos` no existe                                                                      |
+| `REGISTRO_RELACIONADO`        | 409    | El registro está relacionado con otros datos (ej. borrar un autor con libros)                                   |
+| `DEMASIADAS_PETICIONES`       | 429    | Más de 20 logins desde la misma IP en 15 min, o demasiadas escrituras de favoritos, reseñas o portadas en 1 min |
+| `DEMASIADOS_INTENTOS`         | 429    | Más de 5 logins con el mismo email en 15 min                                                                    |
+| `DEMASIADOS_REGISTROS`        | 429    | Más de 10 registros desde la misma IP en 1 hora                                                                 |
+| `DEMASIADOS_REFRESCOS`        | 429    | Más de 60 renovaciones de sesión desde la misma IP en 15 min                                                    |
+| `DEMASIADOS_CAMBIOS_PASSWORD` | 429    | Más de 5 intentos de cambiar la contraseña en 15 min (por usuario)                                              |
+| `PASSWORD_ACTUAL_INCORRECTA`  | 400    | La contraseña actual de `POST /auth/cambiar-password` no coincide                                               |
+| `SESION_INVALIDA`             | 401    | El refresh token falta, no existe, venció, fue revocado o se reutilizó                                          |
+| `REFRESH_EN_CURSO`            | 409    | Otra petición acaba de renovar esa misma sesión; reintenta con la cookie nueva                                  |
+| `ERROR_INTERNO`               | 500    | Error no controlado del servidor (la respuesta trae `requestId`)                                                |
 
 Internamente, los services lanzan `AppError(status, message, code)` ([src/utils/AppError.ts](src/utils/AppError.ts)) y el middleware [errorHandler.ts](src/middlewares/errorHandler.ts) lo convierte en la respuesta HTTP.
 
@@ -803,6 +833,8 @@ Internamente, los services lanzan `AppError(status, message, code)` ([src/utils/
 | `libros`         | Libros con ISBN único y stock; cada uno pertenece a un autor                                                                                  |
 | `generos`        | Géneros literarios; la migración `013` siembra los 10 iniciales                                                                               |
 | `libro_generos`  | Tabla puente libro ↔ género (clave primaria compuesta; se borra con el libro)                                                                 |
+| `favoritos`      | Libros favoritos de cada usuario (clave primaria compuesta; se borran con el libro o el usuario)                                              |
+| `resenas`        | Reseñas: puntuación de 1 a 5 y texto opcional, una por usuario y libro                                                                        |
 | `usuarios`       | Usuarios de la biblioteca, con email único, columna `password` (hash bcrypt, nunca se devuelve) y `rol` (`lector`, `bibliotecario` o `admin`) |
 | `prestamos`      | Préstamos de libros a usuarios; `fecha_devolucion` vacía = no devuelto; `fecha_vencimiento` = fecha límite                                    |
 | `audit_log`      | Auditoría: quién hizo qué, cuándo y desde dónde; solo escritura (ver [Auditoría](#auditoría--auditoria))                                      |
@@ -815,13 +847,14 @@ Cómo funciona el ejecutor ([src/migraciones/](src/migraciones/)):
 - Aplica en orden los archivos que faltan, cada uno dentro de una transacción junto con su registro en `schema_migrations`: o se aplica completo o no queda rastro.
 - Guarda una huella (SHA-256) de cada archivo. Si una migración ya aplicada se edita, se niega a continuar: el cambio va en una migración **nueva**.
 - Un bloqueo de PostgreSQL (`pg_advisory_lock`) evita que dos ejecuciones corran a la vez.
-- Para crear una migración nueva, agrega `db/migrations/012_descripcion.sql` con un número mayor al último. Si necesita `CREATE INDEX CONCURRENTLY` (no admite transacción), empieza el archivo con la línea `-- migrar:sin-transaccion`.
+- Para crear una migración nueva, agrega `db/migrations/018_descripcion.sql` con un número mayor al último. Si necesita `CREATE INDEX CONCURRENTLY` (no admite transacción), empieza el archivo con la línea `-- migrar:sin-transaccion`.
 
 ## Estructura del proyecto
 
 ```
 db/
   init-test.ts        # crea la base de prueba (DB_NAME de .env.test) y recrea sus tablas
+  e2e.ts              # recrea la base biblioteca_e2e con datos fijos para las pruebas del frontend
   migrations/         # el esquema, versionado: 000 inicial, 001 rol, 002 índice, 003 préstamo único, 004 email, 005 updated_at, 006 password, 007 refresh_tokens, 008 audit_log, 009 índice por libro, 010 unaccent, 011 vencimiento, 012 descripción, 013 géneros, 014 favoritos, 015 reseñas, 016 géneros editables, 017 portada
   scripts/            # seed-rendimiento.sql: datos de prueba para medir consultas
 docs/
@@ -832,7 +865,7 @@ src/
   server.ts           # punto de entrada: conecta a la BD, levanta el servidor y maneja el apagado ordenado
   app.ts              # configuración de Express y rutas
   orm/
-    esquema.ts        # tablas autores y libros descritas en TypeScript, solo para tipos (Drizzle)
+    esquema.ts        # tablas del catálogo, favoritos y reseñas descritas en TypeScript, solo para tipos (Drizzle)
     cliente.ts        # drizzle() sobre el Pool existente
   config/
     env.ts            # carga y valida las variables de entorno (se detiene si faltan o son inválidas)
@@ -841,11 +874,11 @@ src/
     estado.ts         # estado "apagando": lo cambia server.ts y lo lee /health/ready
     redis.ts          # cliente de Redis (opcional, solo si hay REDIS_URL)
   routes/             # define las rutas
-    auditoria.router.ts, auth.router.ts, autores.router.ts, config.router.ts, health.router.ts, libros.router.ts, prestamos.router.ts, usuarios.router.ts
+    archivos.router.ts, auditoria.router.ts, auth.router.ts, autores.router.ts, config.router.ts, favoritos.router.ts, generos.router.ts, health.router.ts, libros.router.ts, prestamos.router.ts, resenas.router.ts, usuarios.router.ts
   controllers/        # traduce la petición HTTP a llamadas al service
-    auditoria_controller.ts, auth_controller.ts, autores_controller.ts, libros_controller.ts, prestamos_controller.ts, usuarios_controller.ts
+    auditoria_controller.ts, auth_controller.ts, autores_controller.ts, favoritos_controller.ts, generos_controller.ts, libros_controller.ts, portadas_controller.ts, prestamos_controller.ts, resenas_controller.ts, usuarios_controller.ts
   services/           # reglas de negocio; validan la entrada con los esquemas
-    auditoria_services.ts, auth_services.ts, autores_services.ts, libros_services.ts, prestamos_services.ts, sesiones_services.ts, usuarios_services.ts
+    auditoria_services.ts, auth_services.ts, autores_services.ts, favoritos_services.ts, generos_services.ts, libros_services.ts, portadas_services.ts, prestamos_services.ts, resenas_services.ts, sesiones_services.ts, usuarios_services.ts
   cache/              # caché opcional (Redis o nada) de GET /libros/populares
     cache.ts, cacheRedis.ts
   limites/            # almacenes de contadores del rate limiting: memoria y Redis
@@ -857,9 +890,11 @@ src/
   migraciones/        # ejecutor de migraciones: ejecutor.ts (lógica) y cli.ts (npm run db:migrar)
   schemas/            # esquemas de Zod: validan la entrada y de ellos salen los tipos (z.infer)
     comunes.ts        # parsear(), validarId, paginación y texto obligatorio
-    auditoria.ts, autores.ts, libros.ts, prestamos.ts, usuarios.ts
+    auditoria.ts, autores.ts, generos.ts, libros.ts, prestamos.ts, resenas.ts, usuarios.ts
   repositories/       # consultas SQL tipadas
-    auditoria_repositories.ts, autores_repositories.ts (Drizzle), libros_repositories.ts (Drizzle y SQL), prestamos_repositories.ts, refresh_tokens_repositories.ts, usuarios_repositories.ts
+    auditoria_repositories.ts, prestamos_repositories.ts, refresh_tokens_repositories.ts, usuarios_repositories.ts (SQL)
+    autores_repositories.ts, favoritos_repositories.ts, generos_repositories.ts, libros_repositories.ts, resenas_repositories.ts (Drizzle, con SQL donde hace falta)
+    sql_libro.ts      # fragmentos SQL compartidos: géneros del libro y resumen de reseñas
   middlewares/        # token JWT, roles, rate limiting y manejo de errores
     auth.ts, authorize.ts, rateLimit.ts, leerImagen.ts, errorHandler.ts
   types/
@@ -867,10 +902,11 @@ src/
     express.d.ts      # añade req.user (id y rol) al Request de Express
   utils/              # código compartido
     AppError.ts       # error con status HTTP y code
-    paginacion.ts     # paginación por offset compartida por libros, autores y usuarios
+    paginacion.ts     # paginación por offset compartida por libros, autores, usuarios, favoritos y reseñas
     busqueda.ts       # patronContiene: escapa % y _ para los filtros ILIKE
     filas.ts          # primeraFila: una fila garantizada de un INSERT ... RETURNING
     concurrencia.ts   # limitarConcurrencia: máximo de tareas pesadas a la vez
+    tope.ts           # conTope: deja de esperar una promesa que tarda demasiado (Redis)
     transaccion.ts    # enTransaccion: BEGIN/COMMIT/ROLLBACK y liberar la conexión
     cookies.ts        # leerCookie: lee una cookie del header (sin cookie-parser)
     contexto.ts       # contextoDe: IP y X-Request-Id de la petición, para la auditoría
@@ -878,7 +914,8 @@ src/
 tests/                # tests con node:test y Supertest contra la base de prueba
   helpers.ts, almacen-limites.test.ts, auth.test.ts, autores.test.ts, config.test.ts, health.test.ts, libros.test.ts,
   prestamos.test.ts, seguridad.test.ts, sesiones.test.ts, usuarios.test.ts, auditoria.test.ts, esquema.test.ts, migraciones.test.ts,
-  openapi.test.ts, portadas-archivos.test.ts, portadas.test.ts
+  openapi.test.ts, portadas-archivos.test.ts, portadas.test.ts, env.test.ts, favoritos.test.ts, generos.test.ts, populares.test.ts,
+  resenas.test.ts, resumen_resenas.test.ts
 .github/workflows/ci.yml  # integración continua (GitHub Actions) con PostgreSQL y Redis
 tsconfig.json         # TypeScript estricto para revisar tipos (npm run typecheck)
 tsconfig.build.json   # build: compila solo src/ a dist/ (npm run build)
@@ -899,17 +936,21 @@ Resumen de todo lo que ya tiene el proyecto, con el enlace a su explicación:
 | Autenticación        | Access token JWT (HS256) corto + refresh token con rotación y detección de robo en cookie `httpOnly`, contraseñas con bcrypt, login de tiempo constante ([ver](#sesiones-access-token-y-refresh-token))                        |
 | Autorización (RBAC)  | Roles `lector`, `bibliotecario` y `admin`; `authorize` en cada ruta y reglas de propiedad en los services ([ver](#rutas-protegidas-y-roles-rbac))                                                                              |
 | Auditoría            | Tabla `audit_log` de solo escritura: logins, sesiones, cambios de rol y borrados, escritos en la misma transacción que el cambio ([ver](#auditoría--auditoria))                                                                |
-| Rate limiting        | Límite por IP y por email en `/auth`, con `Retry-After`; contadores compartidos en Redis (o en memoria si no hay `REDIS_URL`) ([ver](#rate-limiting))                                                                          |
+| Rate limiting        | Límite por IP y por email en `/auth`, y por usuario al escribir favoritos, reseñas y portadas, con `Retry-After`; contadores compartidos en Redis (o en memoria si no hay `REDIS_URL`) ([ver](#rate-limiting))                 |
 | Headers y CORS       | helmet + lista de orígenes permitidos ([ver](#cors-y-headers-de-seguridad-cors_origins))                                                                                                                                       |
 | IP real              | `trust proxy` configurable para que el límite por IP funcione detrás de un proxy ([ver](#ip-real-detrás-de-un-proxy-trust_proxy))                                                                                              |
 | Configuración        | Todas las variables se validan al arrancar; la app no sube con una configuración inválida ([ver](#instalación))                                                                                                                |
 | Logs                 | pino en JSON, `X-Request-Id` en cada respuesta, `Authorization` y `password` ocultos ([ver](#logs-log_level-y-x-request-id))                                                                                                   |
 | Health y apagado     | `/health` y `/health/ready`, apagado ordenado con SIGTERM/SIGINT ([ver](#health-checks--health))                                                                                                                               |
-| Paginación           | Por offset en libros, autores y usuarios, por cursor en préstamos ([ver](#paginación-de-get-libros))                                                                                                                           |
+| Paginación           | Por offset en libros, autores, usuarios, favoritos y reseñas; por cursor en préstamos y auditoría ([ver](#paginación-de-get-libros))                                                                                           |
 | Integridad de datos  | Transacciones con `SELECT ... FOR UPDATE` al prestar y devolver, `CHECK` de stock, índice único parcial de préstamo activo, email único sin distinguir mayúsculas, `password` obligatoria y `updated_at` mantenido por trigger |
 | Rendimiento          | Índices en las llaves foráneas e índices compuestos `(usuario_id, id)` y `(libro_id, id)` para la paginación por cursor                                                                                                        |
+| Catálogo             | Descripción, géneros editables y portada por libro; filtro por género ([ver](#libros--libros))                                                                                                                                 |
+| Portadas             | Conversión a WebP en dos tamaños con `sharp`, almacén de archivos intercambiable y claves que nunca cambian de contenido ([ver](#portadas-librosidportada))                                                                    |
+| Favoritos y reseñas  | Favoritos privados de cada usuario; reseñas solo de quien tuvo el libro prestado, con moderación auditada ([ver](#reseñas))                                                                                                    |
+| Caché                | Libros más prestados en Redis durante 5 minutos; si Redis falla, responde la base ([ver](#libros-populares-get-librospopulares))                                                                                               |
 | Migraciones          | Esquema construido solo con migraciones versionadas; el ejecutor guarda la huella de cada archivo, usa un bloqueo y aplica cada una en su transacción ([ver](#base-de-datos))                                                  |
-| Acceso a datos       | SQL parametrizado a mano en los repositorios; Drizzle en las consultas simples de autores y libros ([ver](docs/evaluacion-orm.md))                                                                                             |
+| Acceso a datos       | SQL parametrizado a mano en los repositorios; Drizzle en las consultas simples de autores, libros, géneros, favoritos y reseñas ([ver](docs/evaluacion-orm.md))                                                                |
 | Pruebas              | `node:test` + Supertest contra una base aparte, incluida una prueba de concurrencia ([ver](#pruebas))                                                                                                                          |
 | TypeScript           | Modo estricto, entidades y roles tipados, `req.user` tipado, `tsc` en el build y en CI                                                                                                                                         |
 | Validación           | Esquemas de Zod en `src/schemas/`; los tipos de entrada se infieren del esquema                                                                                                                                                |
@@ -960,9 +1001,21 @@ Qué se aplicó en cada fase del proyecto y dónde verlo en este README.
 - **OpenAPI** en `docs/openapi.yaml` con un test que comprueba que cada ruta documentada existe
 - **Base E2E:** `npm run db:e2e` recrea `biblioteca_e2e` con datos fijos para las pruebas de punta a punta del frontend (cuentas, autores, libros, favoritos, préstamos devueltos y reseñas) y vacía la caché de populares y la carpeta de portadas `archivos-e2e`; se niega a correr si la base no termina en `_e2e`
 
+### Fase 4: ampliación del producto ✅
+
+- **Catálogo:** descripción de los libros (`012`), géneros (`013`) que el personal crea y renombra (`016`), filtro `?genero=` y `libros_count` en autores y géneros ([ver](#géneros--generos))
+- **Favoritos:** lista privada de cada usuario (`014`), con marcar y quitar idempotentes ([ver](#favoritos--favoritos))
+- **Libros populares:** los más prestados en los últimos 30 días, con caché en Redis ([ver](#libros-populares-get-librospopulares))
+- **Reseñas:** puntuación y comentario de quien tuvo el libro prestado (`015`), resumen en el detalle del libro y moderación auditada ([ver](#reseñas))
+- **Portadas:** subida, conversión a WebP en dos tamaños y almacén de archivos intercambiable (`017`); también vienen en los préstamos ([ver](#portadas-librosidportada))
+- **Auditoría con nombres:** `actor_nombre` y `objetivo_nombre` en `GET /auditoria`, sin una petición por persona ([ver](#auditoría--auditoria))
+- **Corrección de stock:** `PUT /libros/:id` sin `stock` conserva los ejemplares y no pisa los préstamos hechos mientras se editaba
+- **CI y repositorio:** saltos de línea LF con `.gitattributes`, descargas autenticadas de Docker Hub y comprobación de que `sharp` carga en la imagen
+
 ## Próximos pasos
 
 - [ ] Que `Autor` y `Libro` pasen a ser los tipos inferidos del esquema, para tener una sola definición
 - [ ] Despliegue continuo: hoy el CI valida el código pero no lo publica
 - [x] Frontend con React y Next.js que consuma la API: [biblioteca-web](https://github.com/Aryeisor/biblioteca-web)
-- [ ] `actor_nombre` y `objetivo_nombre` en `GET /auditoria` (hoy el frontend pide cada nombre por separado)
+- [ ] Portadas en un almacén compatible con S3, para no depender del disco de una sola instancia
+- [ ] Recuperar la contraseña por correo
