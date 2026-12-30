@@ -673,11 +673,12 @@ paths:
     put:
       tags: [Libros]
       operationId: actualizarLibro
-      summary: Reemplaza todos los campos de un libro
+      summary: Actualiza los datos de un libro
       description: |
-        Requiere bibliotecario o admin. Es un reemplazo completo: un `isbn` ausente queda en `null` y un
-        `stock` ausente queda en 0. La excepción es `descripcion`: ausente conserva la que había, y
-        `null` o `""` la borra. Para cambiar solo el stock usa `PATCH /libros/{id}/stock`.
+        Requiere bibliotecario o admin. `titulo` y `autorId` son obligatorios y un `isbn` ausente queda en
+        `null`. `stock`, `descripcion` y `generoIds` ausentes conservan lo que había. Un formulario de
+        edición no debe enviar `stock`: pisaría los préstamos hechos mientras estaba abierto. Para
+        cambiarlo usa `PATCH /libros/{id}/stock`.
       security:
         - bearerAuth: []
       requestBody:
@@ -1823,7 +1824,9 @@ components:
         stock:
           type: integer
           minimum: 0
-          default: 0
+          maximum: 2147483647
+          description: |
+            Ejemplares disponibles. Ausente: en POST queda en 0 y en PUT conserva los actuales. `null` o `""`: 400.
     StockEntrada:
       type: object
       required: [stock]
@@ -1831,6 +1834,7 @@ components:
         stock:
           type: integer
           minimum: 0
+          maximum: 2147483647
     Prestamo:
       type: object
       required:

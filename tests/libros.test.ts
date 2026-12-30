@@ -236,6 +236,49 @@ describe('Libros: PUT y DELETE', () => {
         assert.equal(res.body.autor, 'Gabriel García Márquez');
     });
 
+    // Lo que pasa en el panel: se abre el formulario, alguien pide el libro y luego se guarda.
+    it('PUT sin stock no pisa el préstamo hecho mientras se editaba', async () => {
+        const libroPrestado = await crearLibro(token, {
+            titulo: 'Relato de un náufrago',
+            autorId: autor.id,
+            stock: 3,
+        });
+        await api.post('/prestamos').set(auth()).send({ libroId: libroPrestado.id }).expect(201);
+
+        const res = await api
+            .put(`/libros/${libroPrestado.id}`)
+            .set(auth())
+            .send({ titulo: 'Relato de un náufrago (1970)', autorId: autor.id });
+        assert.equal(res.status, 200);
+        assert.equal(res.body.titulo, 'Relato de un náufrago (1970)');
+        assert.equal(res.body.stock, 2);
+
+        // Se borra: los conteos de las pruebas siguientes no lo esperan.
+        await pool.query('DELETE FROM prestamos WHERE libro_id = $1', [libroPrestado.id]);
+        await api.delete(`/libros/${libroPrestado.id}`).set(auth()).expect(204);
+    });
+
+    // Number() convierte los cinco primeros en 0; el último no cabe en el INT de PostgreSQL.
+    for (const stock of [null, '', '  ', [], false, 99_999_999_999]) {
+        it(`stock ${JSON.stringify(stock)} da 400 en PUT y en PATCH`, async () => {
+            const put = await api
+                .put(`/libros/${propio.id}`)
+                .set(auth())
+                .send({ titulo: 'Nada', autorId: autor.id, stock });
+            const patch = await api.patch(`/libros/${propio.id}/stock`).set(auth()).send({ stock });
+            for (const res of [put, patch]) {
+                assert.equal(res.status, 400);
+                assert.equal(res.body.errores?.[0]?.campo, 'stock');
+            }
+        });
+    }
+
+    it('POST sin stock lo crea con 0', async () => {
+        const nuevo = await crearLibro(token, { titulo: 'Sin ejemplares', autorId: autor.id });
+        assert.equal(nuevo.stock, 0);
+        await api.delete(`/libros/${nuevo.id}`).set(auth()).expect(204);
+    });
+
     it('PUT /libros/:id inexistente da 404', async () => {
         const res = await api
             .put('/libros/9999')

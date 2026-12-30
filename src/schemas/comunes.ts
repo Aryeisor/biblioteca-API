@@ -36,14 +36,14 @@ export const vacioComoAusente = <S extends z.ZodType>(esquema: S) =>
     z.preprocess((valor) => (valor === '' ? undefined : valor), esquema);
 
 // Entero positivo. coerce: los ids llegan como texto en la URL ("5"), Zod los convierte con Number().
-// El máximo es el de INT en PostgreSQL: un id mayor haría fallar la consulta con un 500.
-const MAX_ID = 2_147_483_647;
+// El máximo es el de INT en PostgreSQL: un valor mayor haría fallar la consulta con un 500.
+export const MAX_INT = 2_147_483_647;
 export const esquemaId = (nombre = 'ID') =>
     z.coerce
         .number(`${nombre} inválido`)
         .int(`${nombre} inválido`)
         .min(1, `${nombre} inválido`)
-        .max(MAX_ID, `${nombre} inválido`);
+        .max(MAX_INT, `${nombre} inválido`);
 
 // Lo que va DENTRO del cursor opaco: {"id": N}
 export const esquemaCursor = z.object({ id: esquemaId('id') });

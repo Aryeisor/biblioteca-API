@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
     ERROR_CUERPO,
+    MAX_INT,
     booleanoFiltro,
     esquemaEntero,
     esquemaId,
@@ -10,7 +11,23 @@ import {
 } from './comunes.js';
 
 const MENSAJE_STOCK = 'El stock debe ser un entero mayor o igual a 0';
-const esquemaStock = z.coerce.number(MENSAJE_STOCK).int(MENSAJE_STOCK).min(0, MENSAJE_STOCK);
+// El filtro va antes de coerce: Number() convierte null, "", "  ", [] y false en 0, y vaciaría el libro
+// sin aviso. Tal cual es obligatorio (PATCH /libros/:id/stock); esquemaLibro lo hace opcional.
+export const esquemaStock = z
+    .unknown()
+    .refine(
+        (valor) => typeof valor === 'number' || (typeof valor === 'string' && valor.trim() !== ''),
+        {
+            error: ({ input }) => (input === undefined ? 'El stock es obligatorio' : MENSAJE_STOCK),
+        },
+    )
+    .pipe(
+        z.coerce
+            .number(MENSAJE_STOCK)
+            .int(MENSAJE_STOCK)
+            .min(0, MENSAJE_STOCK)
+            .max(MAX_INT, `El stock no puede superar ${MAX_INT}`),
+    );
 
 // Cuerpo de POST y PUT /libros. El orden de las claves es el orden en que se reporta el primer error.
 export const esquemaLibro = z.object(
@@ -27,7 +44,9 @@ export const esquemaLibro = z.object(
             .max(20, 'ISBN inválido (máximo 20 caracteres)')
             .nullish()
             .transform((valor) => valor || null),
-        stock: esquemaStock.default(0),
+        // ausente: en POST queda en 0 (DEFAULT de la columna) y en PUT conserva el que hay, para no pisar
+        // los préstamos hechos mientras se editaba. Sin .default: ausente y 0 NO son lo mismo.
+        stock: esquemaStock.optional(),
         autorId: esquemaId('autorId'),
         descripcion: z
             .string('La descripción debe ser texto')
@@ -50,15 +69,6 @@ export const esquemaLibro = z.object(
 
 // El tipo NO se escribe a mano: sale del esquema. Si cambia una regla, cambia el tipo.
 export type DatosLibro = z.infer<typeof esquemaLibro>;
-
-// PATCH /libros/:id/stock: aquí el stock es obligatorio (ausente, null o "" -> 400).
-export const esquemaStockObligatorio = z
-    .unknown()
-    .refine(
-        (valor) => valor !== undefined && valor !== null && valor !== '',
-        'El stock es obligatorio',
-    )
-    .pipe(esquemaStock);
 
 // Columnas por las que se puede ordenar GET /libros. El repositorio las traduce a SQL con una lista
 // cerrada: lo que escribe el cliente nunca se pega en el ORDER BY.
