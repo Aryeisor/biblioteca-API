@@ -11,6 +11,7 @@ import { usarCache } from './cache/cache.js';
 import { crearCacheRedis } from './cache/cacheRedis.js';
 import { usarAlmacenArchivos } from './archivos/almacen.js';
 import { crearAlmacenDisco } from './archivos/almacenDisco.js';
+import { crearAlmacenS3 } from './archivos/almacenS3.js';
 
 const PORT = config.port;
 // Si las peticiones en curso no terminan en este tiempo, se fuerza la salida
@@ -43,15 +44,23 @@ try {
     process.exit(1);
 }
 
-// Mejor no arrancar que descubrir en la primera subida que la carpeta es de otro usuario (pasa con los volúmenes).
+// Mejor no arrancar que descubrir en la primera subida que la carpeta es de otro usuario (pasa con los
+// volúmenes) o que la credencial del almacén no sirve.
 try {
-    await mkdir(config.archivosDir, { recursive: true });
-    await access(config.archivosDir, constants.W_OK);
-    usarAlmacenArchivos(crearAlmacenDisco(config.archivosDir));
-    // La dirección se ve al arrancar: sin ARCHIVOS_URL apunta a localhost y fuera de tu equipo no se vería ninguna
-    logger.info({ carpeta: config.archivosDir, url: config.archivosUrl }, 'portadas en disco');
+    if (config.s3Bucket) {
+        const almacen = crearAlmacenS3(config.s3Bucket);
+        await almacen.comprobar();
+        usarAlmacenArchivos(almacen);
+        logger.info({ bucket: config.s3Bucket, url: config.archivosUrl }, 'portadas en S3');
+    } else {
+        await mkdir(config.archivosDir, { recursive: true });
+        await access(config.archivosDir, constants.W_OK);
+        usarAlmacenArchivos(crearAlmacenDisco(config.archivosDir));
+        // La dirección se ve al arrancar: sin ARCHIVOS_URL apunta a localhost y fuera de tu equipo no se vería ninguna
+        logger.info({ carpeta: config.archivosDir, url: config.archivosUrl }, 'portadas en disco');
+    }
 } catch (error) {
-    logger.fatal({ err: error }, 'no se puede escribir en ARCHIVOS_DIR');
+    logger.fatal({ err: error }, 'no se pueden guardar portadas: revisa S3_BUCKET o ARCHIVOS_DIR');
     process.exit(1);
 }
 
